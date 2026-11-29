@@ -8,6 +8,8 @@
    可选 photos/first.txt 加文字（UTF-8）：
      第一行 = 拍立得标题 / 树上标签
      第二行 = 弹出卡片时的一句话
+   可选 photos/more.txt（一行一个文件名，如 m1.jpg）：
+     列表里的照片会自动挂上圣诞树（跟在开屏照片后面）
    照片不存在时本功能静默关闭，不影响其他功能。
    依赖 app.js 暴露的 window.__xmas.api（prependPhoto / openPhotoCard）
    ============================================================ */
@@ -103,6 +105,28 @@ function hangOnTree() {
   });
 }
 
+/* ---------- 其余回忆自动挂树：photos/more.txt 一行一个文件名 ---------- */
+function loadMore() {
+  if (location.protocol === 'file:') return;
+  fetch('photos/more.txt?v=' + Date.now())
+    .then(function (r) { return r.ok ? r.text() : Promise.reject(0); })
+    .then(function (t) {
+      var names = t.split(/\r?\n/).map(function (s) { return s.trim(); })
+        .filter(function (s) { return /^[a-z0-9_\-]+\.(jpg|png|jpeg|webp)$/i.test(s); })
+        .slice(0, 20);
+      names.forEach(function (name) {
+        var im = new Image();
+        im.onload = function () {
+          waitApi(function (api) {
+            api.hangPhoto(coverCrop(im, 320), coverCrop(im, 96), '', 0, true);
+          });
+        };
+        im.src = 'photos/' + name + '?v=' + Date.now();
+      });
+    })
+    .catch(function () {});
+}
+
 /* ---------- 点亮仪式结束后自动弹出回忆卡 ---------- */
 function watchGrowth(api) {
   var t0 = Date.now();
@@ -133,6 +157,7 @@ function tryLoad(i) {
     injectOverlay();
     loadText();
     hangOnTree();
+    loadMore();
   };
   probe.onerror = function () { tryLoad(i + 1); };
   probe.src = 'photos/first.' + EXTS[i] + '?v=' + Date.now();
