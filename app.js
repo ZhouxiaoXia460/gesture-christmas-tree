@@ -132,11 +132,12 @@ let trunkPath = null, barkPath = null, conePath = null;
 let yaw = 0, yawVel = 0, bendCur = 0, handYawTarget = 0, handYawCur = 0, dragRef = null, lastInteract = -9;
 let foliageP = [], lightP = [], garlandStrands = [], dustP = [], starP = [], baubles3 = [];
 const drawPool = [], drawOrder = [];
-/* ===== 绿叶衬托层参数（集中在此，方便后续微调） ===== */
-const LEAF_N = 760;                                    /* 绿叶粒子总数（较上版 -46%，缝隙透黑底） */
-const LEAF_COLORS = ['#2e6b4a', '#3f7d57', '#356e4e']; /* 低饱和暗绿：禁深黑墨绿、禁鲜绿 */
-const LEAF_ALPHA = 0.42;                               /* 全局透明度（0.3-0.5 区间） */
+/* ===== 绿叶离散粒子层参数（集中在此，方便后续微调） ===== */
+const LEAF_N = 760;                                    /* 绿叶粒子总数：能看出树形但不铺满 */
+const LEAF_COLORS = ['#2e6b4a', '#3f7d57'];            /* 低饱和暗绿：禁深黑墨绿、禁鲜绿 */
+const LEAF_A = [0.3, 0.5];                             /* 每颗粒子独立透明度区间 */
 const LEAF_D = [1.0, 2.0];                             /* 粒子直径范围 px（均匀小点） */
+const LEAF_MIN_GAP = 5;                                /* 粒子间最小世界距离 px（不粘连不重叠） */
 const LEAF_EDGE_BIAS = 0.55;                           /* 边缘粒子占比：边缘略密、内部略疏 */
 const FOLIAGE_N = LEAF_N, LIGHT_N = 420, GARLAND_PTS = 30, DUST_N = 150, STAR_N = 60, BAUBLE_N = 12;
 /* 华丽度（粒子密度）：0 奇妙 / 1 华丽 / 2 奢华 */
@@ -367,20 +368,34 @@ function buildParticles(rng) {
   const cur = THEMES[themeIdx];
   shapeCache.clear();
   for (let pi = 0; pi < 5; pi++) { if (boffA[pi]) boffA[pi].fill(0); lastLocArr[pi] = null; prevLocArr[pi] = null; }
-  /* 绿叶衬托层：低密度勾轮廓，缝隙透黑底；边缘略密内部略疏；直径 1-2px 均匀 */
+  /* 绿叶离散粒子层：纯圆点、带最小间隙（不粘连不重叠）、边缘略密内部略疏 */
   foliageP = [];
-  for (let i = 0; i < FOLIAGE_N; i++) {
+  let leafGuard = 0;
+  while (foliageP.length < FOLIAGE_N && leafGuard < FOLIAGE_N * 80) {
+    leafGuard++;
     const u = rng();
-    const base = hex2rgb(LEAF_COLORS[i % LEAF_COLORS.length]);
-    const j = 1 + (rng() - 0.5) * 0.16; /* 轻微明度抖动，避免三色硬分界 */
-    const rgb = [base[0] * j, base[1] * j, base[2] * j];
-    const hsl = rgb2hsl(rgb);
     const edge = rng() < LEAF_EDGE_BIAS;
     const q = edge ? 0.88 + rng() * 0.12 : 0.45 + rng() * 0.42;
+    const phi = rng() * TAU;
+    /* 世界坐标用于最小间距检测 */
+    const r = coneR(u) * q;
+    const wx = Math.sin(phi) * r, wz = Math.cos(phi) * r, wy = -u * treeH;
+    let ok = true;
+    for (let k = foliageP.length - 1; k >= 0; k--) {
+      const P = foliageP[k];
+      const dx = P.wx - wx, dy = P.wy - wy, dz = P.wz - wz;
+      if (dx * dx + dy * dy + dz * dz < LEAF_MIN_GAP * LEAF_MIN_GAP) { ok = false; break; }
+    }
+    if (!ok) continue;
+    const base = hex2rgb(LEAF_COLORS[foliageP.length % LEAF_COLORS.length]);
+    const j = 1 + (rng() - 0.5) * 0.16; /* 轻微明度抖动，避免双色硬分界 */
+    const hsl = rgb2hsl([base[0] * j, base[1] * j, base[2] * j]);
     foliageP.push({
-      u, phi: rng() * TAU, q,
+      u, phi, q, wx, wy, wz,
       sz: (LEAF_D[0] + rng() * (LEAF_D[1] - LEAF_D[0])) / 2,
-      hs: hsl[0], ss: hsl[1], ll: hsl[2], fi: i % 3,
+      a: edge ? LEAF_A[0] + 0.12 + rng() * (LEAF_A[1] - LEAF_A[0] - 0.12)
+              : LEAF_A[0] + rng() * (LEAF_A[1] - LEAF_A[0] - 0.12),
+      hs: hsl[0], ss: hsl[1], ll: hsl[2], fi: foliageP.length % 3,
       s1: rng(), s2: rng(),
       d: 0.06 + u * 0.42
     });
@@ -1982,19 +1997,6 @@ function drawTree(p) {
   ctx.fill();
   ctx.globalAlpha = 1;
 
-  /* 圆锥剪影（极弱体量提示，近黑；粒子缝隙透出纯黑底色） */
-  const coneA = ph(p, 0.04, 0.16);
-  if (coneA > 0 && treeVis > 0.02) {
-    const cg = ctx.createLinearGradient(0, treeTopY, 0, treeBottomY);
-    cg.addColorStop(0, 'rgba(10,32,21,0.5)');
-    cg.addColorStop(0.6, 'rgba(7,24,16,0.5)');
-    cg.addColorStop(1, 'rgba(5,18,12,0.5)');
-    ctx.globalAlpha = coneA * 0.2 * treeVis;
-    ctx.fillStyle = cg;
-    ctx.fill(conePath);
-    ctx.globalAlpha = 1;
-  }
-
   /* ---- 3D 投影参数（弯枝按高度逐粒子生效） ---- */
   const yawBase = yaw + handYawCur;
   const fLen = treeH * 2.2, pivotY = treeBottomY - treeH * 0.42, pivotUp = treeH * 0.42;
@@ -2137,7 +2139,7 @@ function drawTree(p) {
   for (let oi = 0; oi < n; oi++) {
     const e = drawPool[drawOrder[oi]];
     switch (e.kind) {
-      case 0: { /* 绿叶衬托层：1-2px 均匀小点，低透明度，无光斑，亮度明显低于灯串 */
+      case 0: { /* 绿叶离散粒子层：独立圆点、无填充无光斑，lighter 但发光范围极小 */
         const F = e.ref;
         const fog = fogOf(e.z);
         const pal = formPal();
@@ -2150,14 +2152,15 @@ function drawTree(p) {
         }
         const breathe = 0.9 + 0.1 * Math.sin(time * 0.8 + F.s1 * TAU);
         const floatY = Math.sin(time * 0.7 + F.s2 * TAU) * 1.0;
-        const depthMul = 0.72 + 0.28 * F.q; /* 边缘略亮、内部略暗的自然梯度 */
-        const r = Math.min(1.5, F.sz * e.pr);
-        ctx.globalAlpha = fog * LEAF_ALPHA * breathe * depthMul;
+        const r = Math.min(1.2, F.sz * e.pr);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = fog * F.a * breathe;
         ctx.fillStyle = rgbCss(fc);
         ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r, 0, TAU); ctx.fill();
-        /* 极微弱边缘虚化：单圈低透明度，不是大面积光晕 */
-        ctx.globalAlpha = fog * LEAF_ALPHA * 0.3 * breathe * depthMul;
-        ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r + 1, 0, TAU); ctx.fill();
+        /* 极轻微边缘柔化（单圈低透明度，非光晕） */
+        ctx.globalAlpha = fog * F.a * 0.25 * breathe;
+        ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r + 0.8, 0, TAU); ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
         break;
       }
       case 1: { /* 暖金灯串（呼吸式微闪；光晕不超过粒径两倍） */
