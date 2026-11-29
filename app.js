@@ -1347,14 +1347,17 @@ async function mpFetch(url, label) {
   if (resp.body && total > 0) {
     const reader = resp.body.getReader();
     const chunks = [];
-    let got = 0, lastPct = -1;
+    let got = 0, lastTxt = '';
     for (;;) {
       const r = await reader.read();
       if (r.done) break;
       chunks.push(r.value);
       got += r.value.length;
-      const pct = Math.round((got / total) * 100);
-      if (pct !== lastPct) { lastPct = pct; mpStage(label + ' ' + pct + '% (' + (got / 1048576).toFixed(1) + '/' + (total / 1048576).toFixed(1) + 'MB)'); }
+      /* CDN 可能 gzip 传输：content-length 是压缩值，收到字节数会超过它 → 届时只显示已下载 MB */
+      const txt = (got > total)
+        ? (label + ' ' + (got / 1048576).toFixed(1) + 'MB')
+        : (label + ' ' + Math.round((got / total) * 100) + '% (' + (got / 1048576).toFixed(1) + '/' + (total / 1048576).toFixed(1) + 'MB)');
+      if (txt !== lastTxt) { lastTxt = txt; mpStage(txt); }
     }
     blob = new Blob(chunks, { type: ctype }); /* 保留 MIME：blob 模块导入要求正确类型 */
   } else {
