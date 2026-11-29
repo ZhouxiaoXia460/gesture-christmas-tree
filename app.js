@@ -1305,10 +1305,142 @@ addEventListener('paste', (e) => {
 });
 
 /* ---------------- 摄像头与手势模型 ---------------- */
-const MP_SOURCES = [
-  { label: '本地离线', bundle: './libs/vision_bundle.mjs', wasm: './libs/wasm', model: './libs/hand_landmarker.task' },
-  { label: '在线 CDN', bundle: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs', wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm', model: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' }
-];
+/* 加速策略：
+   1. 页面一打开就开始预载（用户读开始界面期间完成下载），点开始时通常已就绪
+   2. 所有大文件走带进度的 fetch + 浏览器持久缓存（第二次打开不再下载）
+   3. 线上环境优先 jsdelivr 加速 CDN，本地环境优先 libs/ 离线文件
+   4. 全程显示百分比，避免“一直卡在加载”的感觉 */
+const NPM_MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const GH_MP = 'https://cdn.jsdelivr.net/gh/ZhouxiaoXia460/gesture-christmas-tree@main/libs';
+const MP_CACHE = 'xmas-mp-v1';
+let mpReadyPromise = null;
+
+function mpIsLocal() {
+  return location.protocol === 'file:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+}
+function mpSources() {
+  const local = { label: '本地离线', bundle: './libs/vision_bundle.mjs', wasmJs: './libs/wasm/vision_wasm_internal.js', wasmBin: './libs/wasm/vision_wasm_internal.wasm', model: './libs/hand_landmarker.task' };
+  const cdn = { label: '在线加速', bundle: NPM_MP + '/vision_bundle.mjs', wasmJs: NPM_MP + '/wasm/vision_wasm_internal.js', wasmBin: NPM_MP + '/wasm/vision_wasm_internal.wasm', model: GH_MP + '/hand_landmarker.task' };
+  return mpIsLocal()
+    ? [local, cdn]
+    : [cdn, local, { label: '经典加载', classic: true, bundle: NPM_MP + '/vision_bundle.mjs', wasmBase: NPM_MP + '/wasm', model: GH_MP + '/hand_landmarker.task' }];
+}
+function mpStage(msg) {
+  camStatus.textContent = msg;
+  const pre = document.getElementById('mpPre');
+  if (pre) pre.textContent = '🫳 ' + msg;
+}
+/* 带进度的缓存下载：命中缓存直接秒回，未命中流式显示百分比并写回缓存 */
+async function mpFetch(url, label) {
+  try {
+    if (window.caches && location.protocol === 'https:') {
+      const c = await caches.open(MP_CACHE);
+      const hit = await c.match(url, { ignoreVary: true });
+      if (hit) { mpStage(label + ' 已缓存 ✓'); return await hit.blob(); }
+    }
+  } catch (e) { /* 缓存不可用就直连 */ }
+  const resp = await fetch(url, { mode: 'cors' });
+  if (!resp.ok) throw new Error(label + ' HTTP ' + resp.status);
+  const total = +(resp.headers.get('content-length') || 0);
+  const ctype = resp.headers.get('content-type') || '';
+  let blob;
+  if (resp.body && total > 0) {
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let got = 0, lastPct = -1;
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      got += r.value.length;
+      const pct = Math.round((got / total) * 100);
+      if (pct !== lastPct) { lastPct = pct; mpStage(label + ' ' + pct + '% (' + (got / 1048576).toFixed(1) + '/' + (total / 1048576).toFixed(1) + 'MB)'); }
+    }
+    blob = new Blob(chunks, { type: ctype }); /* 保留 MIME：blob 模块导入要求正确类型 */
+  } else {
+    blob = await resp.blob();
+    mpStage(label + ' 100%');
+  }
+  try {
+    if (window.caches && location.protocol === 'https:') {
+      const c = await caches.open(MP_CACHE);
+      await c.put(url, new Response(blob, { headers: { 'content-type': ctype || 'application/octet-stream' } }));
+    }
+  } catch (e) { /* 缓存失败不影响使用 */ }
+  return blob;
+}
+/* 给每个加载阶段加超时，避免 GPU 初始化等环节“永远卡住” */
+function withTimeout(p, ms, label) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(label + ' 超时(' + Math.round(ms / 1000) + 's)')), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+async function buildHandModel() {
+  const hasWebGL = (() => {
+    try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
+  })();
+  window.__mpLog = [];
+  const mpWarn = (m) => { window.__mpLog.push(String(m && m.message ? m.message : m)); console.warn(m); };
+  for (const s of mpSources()) {
+    try {
+      let mod, fileset, modelUrl;
+      if (s.classic) {
+        mpStage('加载手势模块 (' + s.label + ')…');
+        mod = await withTimeout(import(s.bundle), 15000, s.label + ' 模块');
+        fileset = await withTimeout(mod.FilesetResolver.forVisionTasks(s.wasmBase), 20000, s.label + ' wasm');
+        modelUrl = s.model;
+      } else {
+        const bb = await mpFetch(s.bundle, '手势模块');
+        mod = await import(URL.createObjectURL(bb));
+        const bj = await mpFetch(s.wasmJs, '推理引擎');
+        const bw = await mpFetch(s.wasmBin, '推理内核');
+        const bm = await mpFetch(s.model, '手势模型');
+        fileset = { wasmLoaderPath: URL.createObjectURL(bj), wasmBinaryPath: URL.createObjectURL(bw) };
+        modelUrl = URL.createObjectURL(bm);
+      }
+      const opts = (delegate) => ({
+        baseOptions: { modelAssetPath: modelUrl, delegate: delegate },
+        runningMode: 'VIDEO', numHands: 2,
+        minHandDetectionConfidence: 0.5,
+        minHandPresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+      for (const dg of hasWebGL ? ['GPU', 'CPU'] : ['CPU']) {
+        try {
+          mpStage('初始化手势模型 (' + s.label + ' · ' + dg + ' 加速)…');
+          landmarker = await withTimeout(
+            mod.HandLandmarker.createFromOptions(fileset, opts(dg)),
+            dg === 'GPU' ? 15000 : 20000,
+            dg + ' 初始化'
+          );
+          mpStage('手势追踪已就绪 (' + s.label + ' · ' + dg + ')');
+          toast('🫳 手势识别已就绪 (' + s.label + ' · ' + dg + ')');
+          return;
+        } catch (e) {
+          mpWarn('landmarker init failed: ' + dg + ' — ' + (e && e.message ? e.message : e));
+          if (dg === 'GPU') mpStage('GPU 加速不可用，切换 CPU 模式…');
+        }
+      }
+    } catch (e) {
+      mpWarn('mediapipe source failed: ' + s.label + ' — ' + (e && e.message ? e.message : e));
+      mpStage(s.label + ' 加载失败，尝试下一来源…');
+    }
+  }
+  mpStage('手势模型不可用 · 鼠标/触控模式');
+  toast('手势模型加载失败，已启用鼠标模拟模式');
+}
+/* 页面打开即开始预载（不等待点击开始 / 摄像头授权） */
+mpReadyPromise = buildHandModel().catch((e) => console.warn('model preload:', e));
+(function mpPreLine() {
+  const tip = document.querySelector('#startOverlay .tip');
+  if (tip && !document.getElementById('mpPre')) {
+    const d = document.createElement('div');
+    d.id = 'mpPre';
+    d.style.cssText = 'margin-top:8px;font-size:12.5px;color:#f3cf8a;letter-spacing:1px';
+    tip.parentNode.insertBefore(d, tip.nextSibling);
+  }
+})();
 async function initCamera() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -1317,8 +1449,8 @@ async function initCamera() {
     videoEl.srcObject = stream;
     await videoEl.play();
     camOK = true;
-    camStatus.textContent = '摄像头已连接 · 加载手势模型…';
-    loadHandModel();
+    if (!landmarker) mpStage('摄像头已连接 · 等待手势模型预载…');
+    await mpReadyPromise;
   } catch (e) {
     console.warn('camera failed', e);
     demoMode();
@@ -1330,54 +1462,6 @@ function demoMode() {
   camStatus.textContent = '模拟模式 · 鼠标/触控代替手势';
   stText.textContent = '模拟模式（无摄像头）';
   toast('未获取摄像头，已切换为鼠标模拟模式');
-}
-/* 给每个加载阶段加超时，避免 GPU 初始化等环节“永远卡住” */
-function withTimeout(p, ms, label) {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(label + ' 超时(' + Math.round(ms / 1000) + 's)')), ms);
-    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
-  });
-}
-async function loadHandModel() {
-  const hasWebGL = (() => {
-    try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
-  })();
-  for (const s of MP_SOURCES) {
-    try {
-      camStatus.textContent = '加载手势模块 (' + s.label + ')…';
-      const m = await withTimeout(import(/* @vite-ignore */ s.bundle), 12000, s.label + ' 模块');
-      const fs = await withTimeout(m.FilesetResolver.forVisionTasks(s.wasm), 12000, s.label + ' wasm');
-      const opts = (delegate) => ({
-        baseOptions: { modelAssetPath: s.model, delegate: delegate },
-        runningMode: 'VIDEO', numHands: 2,
-        minHandDetectionConfidence: 0.5,
-        minHandPresenceConfidence: 0.5,
-        minTrackingConfidence: 0.5
-      });
-      const tries = hasWebGL ? ['GPU', 'CPU'] : ['CPU'];
-      for (const dg of tries) {
-        try {
-          camStatus.textContent = '初始化手势模型 (' + s.label + ' · ' + dg + ' 加速)…';
-          landmarker = await withTimeout(
-            m.HandLandmarker.createFromOptions(fs, opts(dg)),
-            dg === 'GPU' ? 15000 : 20000,
-            dg + ' 初始化'
-          );
-          camStatus.textContent = '手势追踪已就绪 (' + s.label + ' · ' + dg + ')';
-          toast('🫳 手势识别已就绪 (' + s.label + ' · ' + dg + ')');
-          return;
-        } catch (e) {
-          console.warn('landmarker init failed:', dg, e);
-          if (dg === 'GPU') camStatus.textContent = 'GPU 加速不可用，切换 CPU 模式…';
-        }
-      }
-    } catch (e) {
-      console.warn('mediapipe source failed:', s.label, e);
-      camStatus.textContent = s.label + ' 加载失败，尝试下一来源…';
-    }
-  }
-  camStatus.textContent = '手势模型不可用 · 鼠标/触控模式';
-  toast('手势模型加载失败，已启用鼠标模拟模式');
 }
 function detect(now) {
   if (!landmarker || !camOK || videoEl.readyState < 2 || !videoEl.videoWidth) return;
