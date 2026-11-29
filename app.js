@@ -41,6 +41,14 @@ function hsl2rgb(h, s, l) {
   const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 }
+function rgb2hsl(c) {
+  const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  const l = (mx + mn) / 2;
+  const d = mx - mn;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  return [rgb2hue(c), s * 100, l * 100];
+}
 const rgbCss = (c, a) => 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + (a === undefined ? 1 : a) + ')';
 function hueLerp(a, b, t) { const d = ((b - a + 540) % 360) - 180; return (a + d * t + 360) % 360; }
 const mixRGB = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
@@ -124,7 +132,13 @@ let trunkPath = null, barkPath = null, conePath = null;
 let yaw = 0, yawVel = 0, bendCur = 0, handYawTarget = 0, handYawCur = 0, dragRef = null, lastInteract = -9;
 let foliageP = [], lightP = [], garlandStrands = [], dustP = [], starP = [], baubles3 = [];
 const drawPool = [], drawOrder = [];
-const FOLIAGE_N = 1400, LIGHT_N = 420, GARLAND_PTS = 30, DUST_N = 150, STAR_N = 60, BAUBLE_N = 12;
+/* ===== 绿叶衬托层参数（集中在此，方便后续微调） ===== */
+const LEAF_N = 760;                                    /* 绿叶粒子总数（较上版 -46%，缝隙透黑底） */
+const LEAF_COLORS = ['#2e6b4a', '#3f7d57', '#356e4e']; /* 低饱和暗绿：禁深黑墨绿、禁鲜绿 */
+const LEAF_ALPHA = 0.42;                               /* 全局透明度（0.3-0.5 区间） */
+const LEAF_D = [1.0, 2.0];                             /* 粒子直径范围 px（均匀小点） */
+const LEAF_EDGE_BIAS = 0.55;                           /* 边缘粒子占比：边缘略密、内部略疏 */
+const FOLIAGE_N = LEAF_N, LIGHT_N = 420, GARLAND_PTS = 30, DUST_N = 150, STAR_N = 60, BAUBLE_N = 12;
 /* 华丽度（粒子密度）：0 奇妙 / 1 华丽 / 2 奢华 */
 const LUX_F = [0.55, 0.78, 1.0];
 let luxUser = 2, luxAuto = 2, luxShown = -1;
@@ -353,21 +367,20 @@ function buildParticles(rng) {
   const cur = THEMES[themeIdx];
   shapeCache.clear();
   for (let pi = 0; pi < 5; pi++) { if (boffA[pi]) boffA[pi].fill(0); lastLocArr[pi] = null; prevLocArr[pi] = null; }
-  /* 树冠体积粒子（墨绿 / 深松绿，低饱和；紧贴锥面保证轮廓锐利；粒径 1-3px） */
+  /* 绿叶衬托层：低密度勾轮廓，缝隙透黑底；边缘略密内部略疏；直径 1-2px 均匀 */
   foliageP = [];
   for (let i = 0; i < FOLIAGE_N; i++) {
     const u = rng();
-    const fam = rng();
-    let h, l;
-    if (fam < 0.5) { h = 143 + rng() * 8; l = 17 + rng() * 6; }    /* 墨绿 #1a4d2e 一族 */
-    else if (fam < 0.85) { h = 152 + rng() * 8; l = 14 + rng() * 7; } /* 深松绿 #2d6a4f 一族 */
-    else { h = 134 + rng() * 10; l = 11 + rng() * 6; }              /* 暗部一族 */
-    const s0 = 30 + ((rng() * 14) | 0);
+    const base = hex2rgb(LEAF_COLORS[i % LEAF_COLORS.length]);
+    const j = 1 + (rng() - 0.5) * 0.16; /* 轻微明度抖动，避免三色硬分界 */
+    const rgb = [base[0] * j, base[1] * j, base[2] * j];
+    const hsl = rgb2hsl(rgb);
+    const edge = rng() < LEAF_EDGE_BIAS;
+    const q = edge ? 0.88 + rng() * 0.12 : 0.45 + rng() * 0.42;
     foliageP.push({
-      u, phi: rng() * TAU, q: 0.84 + rng() * 0.16,
-      sz: 0.6 + rng() * 0.9,
-      col: 'hsl(' + (h | 0) + ',' + s0 + '%,' + (l | 0) + '%)',
-      hs: h, ss: s0, ll: l, fi: i % 3,
+      u, phi: rng() * TAU, q,
+      sz: (LEAF_D[0] + rng() * (LEAF_D[1] - LEAF_D[0])) / 2,
+      hs: hsl[0], ss: hsl[1], ll: hsl[2], fi: i % 3,
       s1: rng(), s2: rng(),
       d: 0.06 + u * 0.42
     });
@@ -1969,14 +1982,14 @@ function drawTree(p) {
   ctx.fill();
   ctx.globalAlpha = 1;
 
-  /* 圆锥剪影（旋转对称） */
+  /* 圆锥剪影（极弱体量提示，近黑；粒子缝隙透出纯黑底色） */
   const coneA = ph(p, 0.04, 0.16);
   if (coneA > 0 && treeVis > 0.02) {
     const cg = ctx.createLinearGradient(0, treeTopY, 0, treeBottomY);
-    cg.addColorStop(0, 'rgba(10,44,29,0.85)');
-    cg.addColorStop(0.6, 'rgba(7,33,22,0.8)');
-    cg.addColorStop(1, 'rgba(5,24,16,0.8)');
-    ctx.globalAlpha = coneA * 0.82 * treeVis;
+    cg.addColorStop(0, 'rgba(10,32,21,0.5)');
+    cg.addColorStop(0.6, 'rgba(7,24,16,0.5)');
+    cg.addColorStop(1, 'rgba(5,18,12,0.5)');
+    ctx.globalAlpha = coneA * 0.2 * treeVis;
     ctx.fillStyle = cg;
     ctx.fill(conePath);
     ctx.globalAlpha = 1;
@@ -2124,23 +2137,27 @@ function drawTree(p) {
   for (let oi = 0; oi < n; oi++) {
     const e = drawPool[drawOrder[oi]];
     switch (e.kind) {
-      case 0: { /* 树冠（墨绿手绘肌理 · 成型后仅亮度呼吸与微浮动） */
+      case 0: { /* 绿叶衬托层：1-2px 均匀小点，低透明度，无光斑，亮度明显低于灯串 */
         const F = e.ref;
-        let fh = F.hs, fs = F.ss, fl = F.ll;
+        const fog = fogOf(e.z);
         const pal = formPal();
+        let fc;
         if (pal && treeVis < 0.98) {
           const m2 = (1 - treeVis) * pal.mix;
-          fh = hueLerp(fh, pal.hues[F.fi], m2);
-          fs = lerp(fs, 40, m2);
-          fl = lerp(fl, 30, m2 * 0.8);
+          fc = hsl2rgb(hueLerp(F.hs, pal.hues[F.fi], m2), lerp(F.ss, 40, m2), lerp(F.ll, 32, m2 * 0.8));
+        } else {
+          fc = hsl2rgb(F.hs, F.ss, F.ll);
         }
-        const spr = leafSprite(fh, fs, fl);
-        const fog = fogOf(e.z);
-        const sz = F.sz * e.pr * 8;
-        const breathe = 0.88 + 0.12 * Math.sin(time * 0.8 + F.s1 * TAU);
-        const floatY = Math.sin(time * 0.7 + F.s2 * TAU) * 1.2;
-        ctx.globalAlpha = fog * 0.95 * breathe;
-        ctx.drawImage(spr, e.sx - sz / 2, e.sy - sz / 2 + floatY, sz, sz);
+        const breathe = 0.9 + 0.1 * Math.sin(time * 0.8 + F.s1 * TAU);
+        const floatY = Math.sin(time * 0.7 + F.s2 * TAU) * 1.0;
+        const depthMul = 0.72 + 0.28 * F.q; /* 边缘略亮、内部略暗的自然梯度 */
+        const r = Math.min(1.5, F.sz * e.pr);
+        ctx.globalAlpha = fog * LEAF_ALPHA * breathe * depthMul;
+        ctx.fillStyle = rgbCss(fc);
+        ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r, 0, TAU); ctx.fill();
+        /* 极微弱边缘虚化：单圈低透明度，不是大面积光晕 */
+        ctx.globalAlpha = fog * LEAF_ALPHA * 0.3 * breathe * depthMul;
+        ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r + 1, 0, TAU); ctx.fill();
         break;
       }
       case 1: { /* 暖金灯串（呼吸式微闪；光晕不超过粒径两倍） */
