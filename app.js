@@ -2147,13 +2147,14 @@ function drawTree(p) {
     }
   }
 
-  /* 深度排序（远→近）绘制 */
+  /* 深度排序（远→近）绘制；逐元素捕获异常——单个元素出错只跳过它自己，绝不中断整帧 */
   drawOrder.length = n;
   for (let i = 0; i < n; i++) drawOrder[i] = i;
   drawOrder.sort((a, b) => drawPool[b].z - drawPool[a].z);
   for (let oi = 0; oi < n; oi++) {
     const e = drawPool[drawOrder[oi]];
-    switch (e.kind) {
+    try {
+      switch (e.kind) {
       case 0: { /* 绿叶离散粒子层：独立圆点、无填充无光斑，lighter 但发光范围极小 */
         const F = e.ref;
         const fog = fogOf(e.z);
@@ -2227,7 +2228,8 @@ function drawTree(p) {
         ctx.drawImage(glowSprite(46, 70), e.sx - s / 2, e.sy - s / 2, s, s);
         break;
       }
-    }
+      }
+    } catch (err) { /* 跳过出错的元素，保证本帧其余内容照常绘制 */ }
   }
   ctx.globalAlpha = 1;
 
@@ -2395,10 +2397,12 @@ function drawBauble3D(e, a) {
   rl.addColorStop(1, 'rgba(255,212,148,0)');
   ctx.fillStyle = rl;
   ctx.beginPath(); ctx.arc(0, 0, size, 0, TAU); ctx.fill();
-  /* 极弱发光边（哑光球体轮廓的暖金柔边） */
-  ctx.strokeStyle = 'rgba(242,208,150,0.13)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(0, 0, size - 0.5, 0, TAU); ctx.stroke();
+  /* 极弱发光边（哑光球体轮廓的暖金柔边；弹出初期 size 过小则跳过，arc 负半径会抛异常毁掉整帧） */
+  if (size > 1.2) {
+    ctx.strokeStyle = 'rgba(242,208,150,0.13)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(0, 0, size - 0.5, 0, TAU); ctx.stroke();
+  }
   /* 哑光金挂扣 */
   ctx.fillStyle = 'rgba(212,176,118,0.95)';
   rr(ctx, -2.6, -size - 6, 5.2, 6, 1.6); ctx.fill();
@@ -2450,13 +2454,16 @@ function drawOrnament3D(e, a) {
   ctx.fillStyle = iv;
   ctx.fillRect(-cr, py, s, s);
   ctx.restore();
-  /* 1px 细暖金边框 + 内侧极细亮环（无硬边贴图感，照片嵌在光里） */
+  /* 1px 细暖金边框 + 内侧极细亮环（无硬边贴图感，照片嵌在光里）；
+     弹出初期 cr 很小，内环半径会变负导致 arc 抛异常毁掉整帧，故按尺寸跳过 */
   ctx.strokeStyle = 'rgba(238,208,152,0.88)';
   ctx.lineWidth = PHOTO_RING;
   ctx.beginPath(); ctx.arc(0, py + cr, cr, 0, TAU); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,240,214,0.22)';
-  ctx.lineWidth = 0.8;
-  ctx.beginPath(); ctx.arc(0, py + cr, cr - 2.4, 0, TAU); ctx.stroke();
+  if (cr > 3.2) {
+    ctx.strokeStyle = 'rgba(255,240,214,0.22)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.arc(0, py + cr, cr - 2.4, 0, TAU); ctx.stroke();
+  }
   /* 微光小星（柔和闪烁） */
   const tw = 0.5 + 0.5 * Math.sin(time * 3 + o.ph);
   ctx.fillStyle = 'rgba(255,250,236,' + (0.3 * tw).toFixed(2) + ')';
