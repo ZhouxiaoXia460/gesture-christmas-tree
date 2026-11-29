@@ -980,38 +980,7 @@ function gatherPhotos() {
   toast('🌌 已聚合 ' + free.length + ' 张回忆 · 记忆花环');
 }
 function makeMemoryCards() {
-  /* 开场自带 9 张程序生成的“回忆拍立得”，让树天生就有记忆花环 */
-  const defs = [
-    ['❄', '初雪那天', [200, 235]], ['⭐', '许愿的夜', [45, 320]], ['🔔', '平安夜钟声', [8, 45]],
-    ['💌', '没寄出的信', [320, 285]], ['☕', '热可可与炉火', [25, 35]], ['🌨', '窗边的冬天', [205, 190]],
-    ['🕯', '晚安时分', [40, 15]], ['🎄', '去年的今天', [140, 45]], ['🎁', '拆礼物的一秒', [350, 260]]
-  ];
-  defs.forEach((d, i) => {
-    const full = document.createElement('canvas');
-    full.width = full.height = 320;
-    const g = full.getContext('2d');
-    const gr = g.createLinearGradient(0, 0, 0, 320);
-    gr.addColorStop(0, 'hsl(' + d[2][0] + ',55%,16%)');
-    gr.addColorStop(1, 'hsl(' + d[2][1] + ',60%,30%)');
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 320, 320);
-    for (let k = 0; k < 40; k++) {
-      g.fillStyle = 'rgba(255,240,200,' + rand(0.15, 0.7).toFixed(2) + ')';
-      g.beginPath(); g.arc(rand(0, 320), rand(0, 220), rand(0.5, 1.6), 0, TAU); g.fill();
-    }
-    g.font = '110px serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.shadowColor = 'rgba(255,220,140,0.9)'; g.shadowBlur = 40;
-    g.fillStyle = '#ffe9b8';
-    g.fillText(d[0], 160, 138);
-    g.shadowBlur = 0;
-    g.font = '26px "STKaiti","KaiTi","楷体",serif';
-    g.fillStyle = 'rgba(255,240,215,0.95)';
-    g.fillText(d[1], 160, 250);
-    g.strokeStyle = 'rgba(255,220,150,0.5)'; g.lineWidth = 2;
-    g.beginPath(); g.moveTo(70, 282); g.lineTo(250, 282); g.stroke();
-    ornaments.push({ u: 0, phi: 0, thumb: makeThumb(full, 96), full, size: 84, t0: time, ph: rand(0, TAU), label: '回忆 · ' + d[1], born: performance.now() + 5200 + i * 160 });
-  });
-  arrangeOrnaments();
+  /* 树上只挂真实回忆照片（hero-photo.js 注入 photos/），不再生成程序演示卡 */
 }
 function hangPhoto(full, thumb, label, delayMs, quiet) {
   /* 供外部功能文件调用：把一张照片直接挂上树组成记忆花环 */
