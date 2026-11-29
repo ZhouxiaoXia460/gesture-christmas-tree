@@ -132,13 +132,13 @@ let trunkPath = null, barkPath = null, conePath = null;
 let yaw = 0, yawVel = 0, bendCur = 0, handYawTarget = 0, handYawCur = 0, dragRef = null, lastInteract = -9;
 let foliageP = [], lightP = [], garlandStrands = [], dustP = [], starP = [], baubles3 = [];
 const drawPool = [], drawOrder = [];
-/* ===== 绿叶离散粒子层参数（集中在此，方便后续微调） ===== */
-const LEAF_N = 760;                                    /* 绿叶粒子总数：能看出树形但不铺满 */
-const LEAF_COLORS = ['#2e6b4a', '#3f7d57'];            /* 低饱和暗绿：禁深黑墨绿、禁鲜绿 */
-const LEAF_A = [0.3, 0.5];                             /* 每颗粒子独立透明度区间 */
-const LEAF_D = [1.0, 2.0];                             /* 粒子直径范围 px（均匀小点） */
-const LEAF_MIN_GAP = 5;                                /* 粒子间最小世界距离 px（不粘连不重叠） */
-const LEAF_EDGE_BIAS = 0.55;                           /* 边缘粒子占比：边缘略密、内部略疏 */
+/* ===== 绿叶离散粒子层参数（近乎隐形的暗底衬托，集中在此微调） ===== */
+const LEAF_N = 480;                                    /* 极少量稀疏绿叶，只留暗底呼吸感 */
+const LEAF_COLORS = ['#1f2a24', '#243529', '#2c4033']; /* 低饱和灰绿/暗橄榄/墨灰绿 */
+const LEAF_A = [0.08, 0.22];                           /* 全局透明度 0.08-0.22：边缘偏上、内部偏下 */
+const LEAF_D = [1.0, 2.0];                             /* 粒子直径范围 px（均匀小点，不放大） */
+const LEAF_MIN_GAP = 8;                                /* 粒子间最小世界距离 px（间距拉大） */
+const LEAF_EDGE_BIAS = 0.6;                            /* 边缘略多于内部，整体弱到几乎不可察 */
 const FOLIAGE_N = LEAF_N, LIGHT_N = 420, GARLAND_PTS = 30, DUST_N = 150, STAR_N = 60, BAUBLE_N = 12;
 /* 华丽度（粒子密度）：0 奇妙 / 1 华丽 / 2 奢华 */
 const LUX_F = [0.55, 0.78, 1.0];
@@ -388,13 +388,14 @@ function buildParticles(rng) {
     }
     if (!ok) continue;
     const base = hex2rgb(LEAF_COLORS[foliageP.length % LEAF_COLORS.length]);
-    const j = 1 + (rng() - 0.5) * 0.16; /* 轻微明度抖动，避免双色硬分界 */
+    const j = 1 + (rng() - 0.5) * 0.16; /* 轻微明度抖动，避免多色硬分界 */
     const hsl = rgb2hsl([base[0] * j, base[1] * j, base[2] * j]);
+    const aMid = (LEAF_A[0] + LEAF_A[1]) / 2;
     foliageP.push({
       u, phi, q, wx, wy, wz,
       sz: (LEAF_D[0] + rng() * (LEAF_D[1] - LEAF_D[0])) / 2,
-      a: edge ? LEAF_A[0] + 0.12 + rng() * (LEAF_A[1] - LEAF_A[0] - 0.12)
-              : LEAF_A[0] + rng() * (LEAF_A[1] - LEAF_A[0] - 0.12),
+      a: edge ? aMid + rng() * (LEAF_A[1] - aMid)   /* 边缘取区间上半 */
+              : LEAF_A[0] + rng() * (aMid - LEAF_A[0]), /* 内部取区间下半 */
       hs: hsl[0], ss: hsl[1], ll: hsl[2], fi: foliageP.length % 3,
       s1: rng(), s2: rng(),
       d: 0.06 + u * 0.42
@@ -2157,8 +2158,8 @@ function drawTree(p) {
         ctx.globalAlpha = fog * F.a * breathe;
         ctx.fillStyle = rgbCss(fc);
         ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r, 0, TAU); ctx.fill();
-        /* 极轻微边缘柔化（单圈低透明度，非光晕） */
-        ctx.globalAlpha = fog * F.a * 0.25 * breathe;
+        /* 极轻微柔边（透明度已极低，视觉上几乎不可察） */
+        ctx.globalAlpha = fog * F.a * 0.18 * breathe;
         ctx.beginPath(); ctx.arc(e.sx, e.sy + floatY, r + 0.8, 0, TAU); ctx.fill();
         ctx.globalCompositeOperation = 'source-over';
         break;
