@@ -157,7 +157,9 @@ let frameTick = 0;
 let pressCand = null;            /* 按压照片候选：轻点=回忆卡，按住拖动=摘下 */
 let photoMgrOpen = false;        /* 回忆管理面板打开时，树上照片显示编号徽标 */
 const debrisP = [];              /* 炸裂飞散的照片卡片 */
-let poemIdx = 0, poemT = 4;
+let camCardShown = false;
+const isMobile = (typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches) ||
+  /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 let grainPats = null, grainIdx2 = 0;
 let bokehP = [], hazeGrad = null;
 /* 快速挥手检测 */
@@ -1298,6 +1300,35 @@ $('#btnBack').addEventListener('click', regatherBurst);
 $('#btnGather').addEventListener('click', gatherPhotos);
 $('#btnMusic').addEventListener('click', toggleMusic);
 $('#photoCard').addEventListener('click', closePhotoCard);
+
+/* ---------------- 面板收起 / 手机自适应引导 ---------------- */
+/* 右上「手势指南」与右下「摄像头」点标题即可收起/展开（桌面与手机通用） */
+(function initPanelCollapse() {
+  const help = $('#help');
+  const helpHead = help ? help.querySelector('h3') : null;
+  if (helpHead) {
+    helpHead.title = '点击收起 / 展开手势指南';
+    helpHead.addEventListener('click', () => help.classList.toggle('collapsed'));
+  }
+  const camHead = camCard.querySelector('.camHead');
+  if (camHead) {
+    camHead.title = '点击收起 / 展开摄像头画面';
+    camHead.addEventListener('click', () => camCard.classList.toggle('collapsed'));
+  }
+  /* 手机 / 触屏设备：默认收起指南，摄像头窗等树生成后才出现 */
+  if (isMobile && help) help.classList.add('collapsed');
+  /* 开始界面里的手机引导一行 */
+  if (isMobile) {
+    const tip = document.querySelector('#startOverlay .tip');
+    if (tip && !document.getElementById('mobTip')) {
+      const d = document.createElement('div');
+      d.id = 'mobTip';
+      d.style.cssText = 'margin-top:6px;font-size:12px;color:#f3cf8a;letter-spacing:1px;line-height:1.8';
+      d.textContent = '📱 手机模式已开启：右上「🖐 手势指南」与右下「📷 摄像头」面板，点标题即可收起 / 展开';
+      tip.parentNode.insertBefore(d, tip.nextSibling);
+    }
+  }
+})();
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer && e.dataTransfer.files.length) addPhotos(e.dataTransfer.files); });
 addEventListener('paste', (e) => {
@@ -1319,8 +1350,21 @@ function mpIsLocal() {
   return location.protocol === 'file:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 }
 function mpSources() {
-  const local = { label: '本地离线', bundle: './libs/vision_bundle.mjs', wasmJs: './libs/wasm/vision_wasm_internal.js', wasmBin: './libs/wasm/vision_wasm_internal.wasm', model: './libs/hand_landmarker.task' };
-  const cdn = { label: '在线加速', bundle: NPM_MP + '/vision_bundle.mjs', wasmJs: NPM_MP + '/wasm/vision_wasm_internal.js', wasmBin: NPM_MP + '/wasm/vision_wasm_internal.wasm', model: GH_MP + '/hand_landmarker.task' };
+  /* 每个大文件给出多个镜像：线上 jsdelivr(npm/gh) 与站点同源(./libs) 并发竞速，谁先下完用谁 */
+  const local = {
+    label: '本地离线',
+    bundle: ['./libs/vision_bundle.mjs'],
+    wasmJs: ['./libs/wasm/vision_wasm_internal.js'],
+    wasmBin: ['./libs/wasm/vision_wasm_internal.wasm'],
+    model: ['./libs/hand_landmarker.task']
+  };
+  const cdn = {
+    label: '在线加速',
+    bundle: [NPM_MP + '/vision_bundle.mjs'],
+    wasmJs: [NPM_MP + '/wasm/vision_wasm_internal.js', './libs/wasm/vision_wasm_internal.js'],
+    wasmBin: [NPM_MP + '/wasm/vision_wasm_internal.wasm', './libs/wasm/vision_wasm_internal.wasm'],
+    model: [GH_MP + '/hand_landmarker.task', './libs/hand_landmarker.task']
+  };
   return mpIsLocal()
     ? [local, cdn]
     : [cdn, local, { label: '经典加载', classic: true, bundle: NPM_MP + '/vision_bundle.mjs', wasmBase: NPM_MP + '/wasm', model: GH_MP + '/hand_landmarker.task' }];
@@ -1330,16 +1374,21 @@ function mpStage(msg) {
   const pre = document.getElementById('mpPre');
   if (pre) pre.textContent = '🫳 ' + msg;
 }
-/* 带进度的缓存下载：命中缓存直接秒回，未命中流式显示百分比并写回缓存 */
-async function mpFetch(url, label) {
+/* 缓存优先：任一镜像缓存命中即秒回 */
+async function mpCacheHit(urls) {
+  if (!(window.caches && location.protocol === 'https:')) return null;
   try {
-    if (window.caches && location.protocol === 'https:') {
-      const c = await caches.open(MP_CACHE);
-      const hit = await c.match(url, { ignoreVary: true });
-      if (hit) { mpStage(label + ' 已缓存 ✓'); return await hit.blob(); }
+    const c = await caches.open(MP_CACHE);
+    for (const u of urls) {
+      const hit = await c.match(u, { ignoreVary: true });
+      if (hit) return { blob: await hit.blob(), url: u };
     }
   } catch (e) { /* 缓存不可用就直连 */ }
-  const resp = await fetch(url, { mode: 'cors' });
+  return null;
+}
+/* 单个来源的流式下载（可选并发竞速：只显示进度最快的那一路） */
+async function mpFetchOne(url, label, opt) {
+  const resp = await fetch(url, opt ? { mode: 'cors', signal: opt.ctrl.signal } : { mode: 'cors' });
   if (!resp.ok) throw new Error(label + ' HTTP ' + resp.status);
   const total = +(resp.headers.get('content-length') || 0);
   const ctype = resp.headers.get('content-type') || '';
@@ -1357,7 +1406,11 @@ async function mpFetch(url, label) {
       const txt = (got > total)
         ? (label + ' ' + (got / 1048576).toFixed(1) + 'MB')
         : (label + ' ' + Math.round((got / total) * 100) + '% (' + (got / 1048576).toFixed(1) + '/' + (total / 1048576).toFixed(1) + 'MB)');
-      if (txt !== lastTxt) { lastTxt = txt; mpStage(txt); }
+      if (txt !== lastTxt && (!opt || got > opt.race.got)) {
+        if (opt) opt.race.got = got;
+        lastTxt = txt;
+        mpStage(txt);
+      }
     }
     blob = new Blob(chunks, { type: ctype }); /* 保留 MIME：blob 模块导入要求正确类型 */
   } else {
@@ -1370,6 +1423,24 @@ async function mpFetch(url, label) {
       await c.put(url, new Response(blob, { headers: { 'content-type': ctype || 'application/octet-stream' } }));
     }
   } catch (e) { /* 缓存失败不影响使用 */ }
+  return blob;
+}
+/* 多镜像竞速下载：全部并发，谁先完成用谁，其余中止 */
+async function mpFetch(urls, label) {
+  const list = Array.isArray(urls) ? urls : [urls];
+  const hit = await mpCacheHit(list);
+  if (hit) { mpStage(label + ' 已缓存 ✓'); return hit.blob; }
+  if (list.length === 1) return mpFetchOne(list[0], label, null);
+  const ctrls = list.map(() => new AbortController());
+  const race = { got: 0 };
+  const attempts = list.map((u, i) => mpFetchOne(u, label, { ctrl: ctrls[i], race }));
+  attempts.forEach((p) => p.catch(() => { /* 败者静默 */ }));
+  let blob;
+  try {
+    blob = await Promise.any(attempts);
+  } finally {
+    ctrls.forEach((c) => { try { c.abort(); } catch (e) { /* 已结束则无效 */ } });
+  }
   return blob;
 }
 /* 给每个加载阶段加超时，避免 GPU 初始化等环节“永远卡住” */
@@ -1701,20 +1772,7 @@ function update(dt) {
     popSfx(0.8);
     pressCand = null;
   }
-  /* 底部诗句轮播 */
-  poemT -= dt;
-  if (poemT <= 0) {
-    poemT = 9;
-    const el2 = $('#poem2');
-    if (el2) {
-      el2.style.opacity = '0';
-      setTimeout(() => {
-        poemIdx = (poemIdx + 1) % 2;
-        el2.textContent = poemIdx ? '“24年冬天给你画圣诞树的人，现在还在你身边吗？”' : '张开手，回忆炸开 · 握起拳，星光归来';
-        el2.style.opacity = '0.85';
-      }, 700);
-    }
-  }
+  /* 底部诗句（固定文案，不再轮播任何个人信息） */
   if (sparks.length > 900) sparks.splice(0, sparks.length - 900);
 
   /* 冲击波光环 */
@@ -1802,6 +1860,12 @@ function update(dt) {
   if (buildT0 >= 0) {
     buildDone = p >= 1;
     if (p >= 0.97 && !titleShown) { titleShown = true; titleEl.classList.add('show'); }
+    /* 圣诞树生成完毕后，摄像头小窗才登场 */
+    if (buildDone && !camCardShown) {
+      camCardShown = true;
+      camCard.classList.add('show');
+      if (isMobile) toast('📱 手机模式：右上 🖐 与右下 📷 面板，点标题可收起/展开');
+    }
   }
   if (flashA > 0.001) flashA *= Math.exp(-3.2 * dt);
 

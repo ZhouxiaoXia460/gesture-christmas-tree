@@ -83,7 +83,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:#04060f;
 /* ---------- 摄像头捕捉窗（右下角） ---------- */
 #camCard{position:fixed;right:18px;bottom:18px;width:300px;border-radius:18px;overflow:hidden;
   background:#05070f;border:1px solid rgba(255,64,84,.42);z-index:40;
-  box-shadow:0 14px 44px rgba(0,0,0,.55),0 0 24px rgba(255,45,70,.18)}
+  box-shadow:0 14px 44px rgba(0,0,0,.55),0 0 24px rgba(255,45,70,.18);
+  display:none;opacity:0;transform:translateY(14px);transition:opacity .8s ease,transform .8s ease}
+#camCard.show{display:block;opacity:1;transform:none}
 .camHead{display:flex;justify-content:space-between;align-items:center;padding:7px 12px;font-size:10.5px;
   letter-spacing:1.6px;color:#ff8b9a;border-bottom:1px solid rgba(255,64,84,.25);font-family:Consolas,monospace}
 #camRec{color:#ff4d5e;animation:pulse 1.6s infinite}
@@ -128,13 +130,30 @@ html,body{margin:0;height:100%;overflow:hidden;background:#04060f;
 #startBtn:hover{transform:translateY(-2px) scale(1.02)}
 .card .tip{margin:16px 0 0;font-size:11px;color:#8290bd}
 
+/* ---------- 面板收起（点标题折叠/展开，桌面与手机通用） ---------- */
+#help h3{cursor:pointer;pointer-events:auto}
+#help h3::after{content:'▾ ▴';float:right;color:#f5c76a;font-size:11px;letter-spacing:2px}
+#help.collapsed h3::after{content:'▸ ▴'}
+#help.collapsed .row,#help.collapsed .keys{display:none}
+#help.collapsed{max-width:150px}
+#camCard .camHead{cursor:pointer;pointer-events:auto}
+#camCard .camHead::after{content:'▾';float:right;color:#f5c76a}
+#camCard.collapsed .camHead::after{content:'▸'}
+#camCard.collapsed .camBody,#camCard.collapsed .camFoot{display:none}
+#camCard.collapsed{width:200px}
+
 @media (max-width:860px){
-  #help{display:none}
-  #title h1{font-size:30px}
-  #camCard{width:216px}
-  .camBody{height:162px}
-  #toolbar{max-width:44vw}
-  #title p{letter-spacing:4px}
+  #title h1{font-size:26px}
+  #title p{letter-spacing:3px;font-size:12px}
+  #help{max-width:46vw;font-size:11.5px;padding:10px 12px;top:12px;left:12px}
+  #help .g{min-width:70px}
+  #camCard{width:200px;right:12px;bottom:12px}
+  .camBody{height:150px}
+  #toolbar{max-width:72vw;top:12px;right:12px;gap:6px;padding:7px 8px}
+  #toolbar button{font-size:11px;padding:5px 8px}
+  #photoMgr{width:min(320px,92vw)}
+  .card{padding:22px 18px}
+  .gest{font-size:12.5px}
 }
 
 /* ---------- 底部诗句（手写体发光） ---------- */
@@ -167,3 +186,10 @@ body.started #poem{opacity:1}
 #pcClose{margin-top:10px;padding:7px 20px;border-radius:999px;border:1px solid rgba(245,199,106,.5);
   background:rgba(18,24,50,.8);color:#ffe9b8;font-size:12.5px;font-family:inherit;cursor:pointer}
 #pcClose:hover{box-shadow:0 0 16px rgba(245,199,106,.4)}
+
+/* ---------- 手机端诗句自适应（置于文件末尾以覆盖基础样式） ---------- */
+@media (max-width:860px){
+  #poem{bottom:92px}
+  #poem .p1{font-size:16px;letter-spacing:3px}
+  #poem .p2{font-size:11px}
+}
