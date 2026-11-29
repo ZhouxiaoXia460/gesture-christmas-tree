@@ -1,0 +1,2 @@
+# 私人照片默认不进仓库（想要上线时再手动 git add -f photos/first.xxx）
+photos/first.*

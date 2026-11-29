@@ -17,7 +17,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#04060f;
 .hud{pointer-events:none;z-index:30}
 .hud button,.thumb{pointer-events:auto;cursor:pointer}
 /* 面板区域恢复系统鼠标（金色光标只在画布场景里跟随） */
-.glass,#camCard{cursor:auto}
+.glass,#camCard,#startOverlay,#photoCard{cursor:auto}
+#startBtn,#pcClose{cursor:pointer}
 
 /* ---------- 标题 ---------- */
 #title{position:fixed;top:20px;left:50%;transform:translate(-50%,-14px);text-align:center;

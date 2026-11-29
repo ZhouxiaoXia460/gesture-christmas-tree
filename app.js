@@ -159,6 +159,7 @@ let photoMgrOpen = false;        /* 回忆管理面板打开时，树上照片�
 const debrisP = [];              /* 炸裂飞散的照片卡片 */
 let poemIdx = 0, poemT = 4;
 let grainPats = null, grainIdx2 = 0;
+let bokehP = [], hazeGrad = null;
 /* 快速挥手检测 */
 let lastLX = -1, lastLXT = 0, vxDir = 0, flipT = -9, flips = 0, lastFormT = -9, lastPalmT = -9;
 
@@ -219,6 +220,67 @@ function glowSprite(h, s) {
   return c;
 }
 
+/* ---------------- 手绘肌理贴图（哑光磨砂 / 纸纹 / 松针湿点） ---------------- */
+let mattePat = null, paperPat = null;
+const leafSprCache = new Map();
+function speckTile(alphaMax) {
+  /* 细腻噪点瓦片：磨砂颗粒 / 纸张纤维 */
+  const c = document.createElement('canvas');
+  c.width = c.height = 72;
+  const g = c.getContext('2d');
+  for (let k = 0; k < 360; k++) {
+    const v = Math.random() < 0.5 ? 0 : 255;
+    g.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',' + (Math.random() * alphaMax).toFixed(3) + ')';
+    g.fillRect(Math.random() * 72, Math.random() * 72, 1.3, 1.3);
+  }
+  return ctx.createPattern(c, 'repeat');
+}
+function leafSprite(h, s, l) {
+  /* 松针湿点贴图：柔和渐变主体 + 手绘毛边 + 细笔触，替代光滑 CG 圆点 */
+  const H = ((((h / 18) | 0) * 18) % 360 + 360) % 360;
+  const S = Math.min(96, ((s / 24) | 0) * 24);
+  const L = Math.max(6, ((l / 9) | 0) * 9);
+  const key = H + '_' + S + '_' + L;
+  let sp = leafSprCache.get(key);
+  if (sp) return sp;
+  const c = document.createElement('canvas');
+  c.width = c.height = 48;
+  const g = c.getContext('2d');
+  const C = 24;
+  const rg = g.createRadialGradient(C, C, 2, C, C, C * 0.78);
+  rg.addColorStop(0, 'hsla(' + H + ',' + Math.min(96, S + 8) + '%,' + Math.min(72, L + 9) + '%,0.92)');
+  rg.addColorStop(0.45, 'hsla(' + H + ',' + S + '%,' + L + '%,0.86)');
+  rg.addColorStop(0.75, 'hsla(' + H + ',' + S + '%,' + Math.max(4, L - 5) + '%,0.48)');
+  rg.addColorStop(1, 'hsla(' + H + ',' + S + '%,' + Math.max(3, L - 8) + '%,0)');
+  g.fillStyle = rg;
+  g.beginPath(); g.arc(C, C, C * 0.78, 0, TAU); g.fill();
+  /* 手绘毛边：环绕的偏移湿点，明暗交替 */
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * TAU + k * 1.7;
+    const rd = C * (0.4 + (k % 3) * 0.09);
+    const x = C + Math.cos(a) * rd, y = C + Math.sin(a) * rd;
+    const rg2 = g.createRadialGradient(x, y, 0, x, y, C * 0.3);
+    rg2.addColorStop(0, 'hsla(' + H + ',' + S + '%,' + (L + (k % 2 ? 7 : -7)) + '%,0.45)');
+    rg2.addColorStop(1, 'hsla(' + H + ',' + S + '%,' + L + '%,0)');
+    g.fillStyle = rg2;
+    g.beginPath(); g.arc(x, y, C * 0.3, 0, TAU); g.fill();
+  }
+  /* 松针细笔触 */
+  g.lineCap = 'round';
+  for (let k = 0; k < 9; k++) {
+    const a = Math.random() * TAU, r0 = Math.random() * C * 0.48;
+    const len = C * (0.2 + Math.random() * 0.2);
+    g.strokeStyle = 'hsla(' + H + ',' + S + '%,' + (L + (k % 2 ? 11 : -11)) + '%,0.32)';
+    g.lineWidth = 1.4;
+    g.beginPath();
+    g.moveTo(C + Math.cos(a) * r0, C + Math.sin(a) * r0);
+    g.lineTo(C + Math.cos(a) * (r0 + len), C + Math.sin(a) * (r0 + len));
+    g.stroke();
+  }
+  leafSprCache.set(key, c);
+  return c;
+}
+
 /* ---------------- 尺寸与静态布局 ---------------- */
 function resize() {
   dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -233,6 +295,11 @@ function resize() {
   maxR = Math.min(W * 0.24, treeH * 0.46);
   vignetteGrad = null; skyGrad = null; skyKey = '';
   grainPats = null;
+  hazeGrad = null;
+  bokehP = [];
+  for (let i = 0; i < 7; i++) {
+    bokehP.push({ x: rand(0, W), y: rand(0, H * 0.85), r: rand(28, 74), hue: rand(30, 52), ph: rand(0, TAU), amp: rand(22, 44) });
+  }
   shapeCache.clear();
   for (let pi = 0; pi < 5; pi++) { lastLocArr[pi] = null; prevLocArr[pi] = null; }
   buildStatic();
@@ -963,13 +1030,13 @@ function hangPhoto(full, thumb, label, delayMs, quiet) {
   }
   return ornaments.length;
 }
-function openPhotoCard(o) {
+function openPhotoCard(o, textOverride) {
   const card = $('#photoCard'), cv = $('#pcCanvas');
   if (!card || !cv) return;
   const g = cv.getContext('2d');
   g.clearRect(0, 0, 320, 320);
   g.drawImage(o.full, 0, 0);
-  $('#pcText').textContent = '❄ ' + (o.label || '来自冬天的回忆') + ' ❄';
+  $('#pcText').textContent = '❄ ' + (textOverride || o.label || '来自冬天的回忆') + ' ❄';
   card.classList.remove('hidden');
   sparkleSfx();
   sparkleBurst(W / 2, H * 0.42, 45, 30, 160);
@@ -2010,19 +2077,24 @@ function drawTree(p) {
   for (let oi = 0; oi < n; oi++) {
     const e = drawPool[drawOrder[oi]];
     switch (e.kind) {
-      case 0: { /* 树冠（形态切换时向该形态色板渐变） */
+      case 0: { /* 树冠（手绘松针肌理 · 形态切换时向该形态色板渐变 · 浅景深散景） */
         const F = e.ref;
-        ctx.globalAlpha = fogOf(e.z) * 0.75;
-        let fc = F.col;
+        let fh = F.hs, fs = F.ss, fl = F.ll;
         const pal = formPal();
         if (pal && treeVis < 0.98) {
           const m2 = (1 - treeVis) * pal.mix;
-          fc = 'hsl(' + (hueLerp(F.hs, pal.hues[F.fi], m2) | 0) + ',' + (lerp(F.ss, 76, m2) | 0) + '%,' + (lerp(F.ll, 58, m2 * 0.8) | 0) + '%)';
+          fh = hueLerp(fh, pal.hues[F.fi], m2);
+          fs = lerp(fs, 76, m2);
+          fl = lerp(fl, 58, m2 * 0.8);
         }
-        ctx.fillStyle = fc;
-        ctx.beginPath();
-        ctx.arc(e.sx, e.sy, F.sz * e.pr, 0, TAU);
-        ctx.fill();
+        const spr = leafSprite(fh, fs, fl);
+        const fog = fogOf(e.z);
+        /* 浅景深：离焦（过近/过远）粒子更大更虚，柔焦朦胧 */
+        const dfc = Math.abs(e.z) / (maxR * 1.1);
+        const blur = dfc > 0.5 ? Math.min(0.55, (dfc - 0.5) * 0.5) : 0;
+        const sz = F.sz * e.pr * 2.7 * (1 + blur);
+        ctx.globalAlpha = fog * (0.7 - blur * 0.42);
+        ctx.drawImage(spr, e.sx - sz / 2, e.sy - sz / 2, sz, sz);
         break;
       }
       case 1: { /* 彩灯（宝石闪灯在峰值绽放十字星光；光流带增辉） */
@@ -2191,18 +2263,39 @@ function drawBauble3D(e, a) {
   ctx.save();
   ctx.translate(e.sx, e.sy);
   ctx.globalAlpha = a;
-  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  /* 挂线（柔和暖色） */
+  ctx.strokeStyle = 'rgba(255,224,180,0.4)';
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, -size - 10); ctx.lineTo(0, -size - 2); ctx.stroke();
-  const g = ctx.createRadialGradient(-size * 0.35, -size * 0.35, 1, 0, 0, size);
-  g.addColorStop(0, rgbCss(mixRGB(b.c, [255, 255, 255], 0.75)));
-  g.addColorStop(0.55, rgbCss(b.c));
-  g.addColorStop(1, rgbCss(mixRGB(b.c, [0, 0, 0], 0.55)));
+  /* 哑光磨砂烤漆：宽域柔和漫反射，无尖锐高光点 */
+  const g = ctx.createRadialGradient(-size * 0.3, -size * 0.32, size * 0.1, 0, 0, size * 1.04);
+  g.addColorStop(0, rgbCss(mixRGB(b.c, [255, 244, 224], 0.38)));
+  g.addColorStop(0.42, rgbCss(mixRGB(b.c, [255, 255, 255], 0.06)));
+  g.addColorStop(0.78, rgbCss(b.c));
+  g.addColorStop(1, rgbCss(mixRGB(b.c, [26, 16, 34], 0.4)));
   ctx.fillStyle = g;
   ctx.beginPath(); ctx.arc(0, 0, size, 0, TAU); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.beginPath(); ctx.ellipse(-size * 0.32, -size * 0.38, size * 0.18, size * 0.12, -0.6, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#e8c877';
+  /* 磨砂颗粒（细微噪点，哑光质感） */
+  if (mattePat === null) mattePat = speckTile(0.14);
+  ctx.globalAlpha = a * 0.4;
+  ctx.fillStyle = mattePat;
+  ctx.beginPath(); ctx.arc(0, 0, size, 0, TAU); ctx.fill();
+  ctx.globalAlpha = a;
+  /* 磨砂漫反射柔光：边缘羽化的宽亮区（替代镜面椭圆） */
+  const sh = ctx.createRadialGradient(-size * 0.34, -size * 0.36, 0, -size * 0.34, -size * 0.36, size * 0.62);
+  sh.addColorStop(0, 'rgba(255,244,224,0.16)');
+  sh.addColorStop(0.55, 'rgba(255,244,224,0.05)');
+  sh.addColorStop(1, 'rgba(255,244,224,0)');
+  ctx.fillStyle = sh;
+  ctx.beginPath(); ctx.arc(0, 0, size, 0, TAU); ctx.fill();
+  /* 底部暖色环境反光（弥散光氛围） */
+  const rl = ctx.createRadialGradient(size * 0.16, size * 0.44, 0, size * 0.16, size * 0.44, size * 0.62);
+  rl.addColorStop(0, 'rgba(255,212,148,0.09)');
+  rl.addColorStop(1, 'rgba(255,212,148,0)');
+  ctx.fillStyle = rl;
+  ctx.beginPath(); ctx.arc(0, 0, size, 0, TAU); ctx.fill();
+  /* 哑光金挂扣 */
+  ctx.fillStyle = 'rgba(212,176,118,0.95)';
   rr(ctx, -2.6, -size - 6, 5.2, 6, 1.6); ctx.fill();
   ctx.restore();
   ctx.globalAlpha = 1;
@@ -2231,21 +2324,36 @@ function drawOrnament3D(e, a) {
   ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, s * 0.5); ctx.stroke();
   ctx.fillStyle = '#e8c877';
   rr(ctx, -4, s * 0.5 - 2, 8, 7, 2); ctx.fill();
-  /* 照片 */
+  /* 照片（厚卡纸质感：纸纹颗粒 + 内侧柔和压暗 + 哑光金属描边） */
   const py = s * 0.5 + 6;
   ctx.save();
   rr(ctx, -s / 2, py, s, s, 8);
   ctx.clip();
   ctx.drawImage(o.full, -s / 2, py, s, s);
+  if (paperPat === null) paperPat = speckTile(0.1);
+  ctx.globalAlpha = a * 0.5;
+  ctx.fillStyle = paperPat;
+  ctx.fillRect(-s / 2, py, s, s);
+  ctx.globalAlpha = a;
+  const iv = ctx.createLinearGradient(0, py, 0, py + s * 0.5);
+  iv.addColorStop(0, 'rgba(28,18,6,0.12)');
+  iv.addColorStop(1, 'rgba(28,18,6,0)');
+  ctx.fillStyle = iv;
+  ctx.fillRect(-s / 2, py, s, s);
   ctx.restore();
-  ctx.strokeStyle = rgbCss(garlandCur, 0.95);
-  ctx.lineWidth = 2.6;
+  /* 哑光金边（低饱和暖金主描边 + 内侧一线柔亮，非亮塑料） */
+  ctx.strokeStyle = rgbCss(mixRGB(garlandCur, [210, 176, 122], 0.5), 0.85);
+  ctx.lineWidth = 2.2;
   rr(ctx, -s / 2, py, s, s, 8);
   ctx.stroke();
-  /* 高光小星 */
+  ctx.strokeStyle = 'rgba(255,238,210,0.28)';
+  ctx.lineWidth = 1;
+  rr(ctx, -s / 2 + 2.6, py + 2.6, s - 5.2, s - 5.2, 6.5);
+  ctx.stroke();
+  /* 微光小星（柔和闪烁） */
   const tw = 0.5 + 0.5 * Math.sin(time * 3 + o.ph);
-  ctx.fillStyle = 'rgba(255,255,255,' + (0.7 * tw).toFixed(2) + ')';
-  ctx.beginPath(); ctx.arc(-s * 0.28, py + s * 0.2, 1.6, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,250,236,' + (0.42 * tw).toFixed(2) + ')';
+  ctx.beginPath(); ctx.arc(-s * 0.28, py + s * 0.2, 1.5, 0, TAU); ctx.fill();
   /* 管理模式 / 定位高亮：金色描边 + 编号徽标（注明是哪一张） */
   const flashing = o.flashHold || (o.flashUntil !== undefined && o.flashUntil > time);
   if (photoMgrOpen || flashing) {
@@ -2667,15 +2775,41 @@ function render() {
   drawSparksAndRockets();
   ctx.restore();
   drawSnow();
-  /* 暗角（缓存渐变） */
+  /* 朦胧光斑（大颗散景缓慢漂移，暖金色调） */
+  if (bokehP.length) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const bk of bokehP) {
+      const bx = bk.x + Math.sin(time * 0.07 + bk.ph) * bk.amp;
+      const by = bk.y + Math.cos(time * 0.05 + bk.ph) * bk.amp * 0.6;
+      const bs = bk.r * 2;
+      ctx.globalAlpha = 0.05 + 0.03 * Math.sin(time * 0.4 + bk.ph);
+      ctx.drawImage(glowSprite(bk.hue, 42), bx - bs / 2, by - bs / 2, bs, bs);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  /* 暖黄弥散氛围罩（soft-light，压低对比、统一暖调） */
+  if (!hazeGrad) {
+    hazeGrad = ctx.createRadialGradient(W / 2, H * 0.52, 0, W / 2, H * 0.52, Math.hypot(W, H) * 0.55);
+    hazeGrad.addColorStop(0, 'rgba(255,196,130,0.4)');
+    hazeGrad.addColorStop(0.55, 'rgba(255,182,120,0.18)');
+    hazeGrad.addColorStop(1, 'rgba(255,170,110,0.05)');
+  }
+  ctx.globalCompositeOperation = 'soft-light';
+  ctx.globalAlpha = 0.38;
+  ctx.fillStyle = hazeGrad;
+  ctx.fillRect(0, 0, W, H);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  /* 暗角（缓存渐变，柔和不抢戏） */
   if (!vignetteGrad) {
     vignetteGrad = ctx.createRadialGradient(W / 2, H * 0.42, Math.min(W, H) * 0.42, W / 2, H * 0.42, Math.hypot(W, H) * 0.62);
     vignetteGrad.addColorStop(0, 'rgba(2,3,9,0)');
-    vignetteGrad.addColorStop(1, 'rgba(2,3,9,0.52)');
+    vignetteGrad.addColorStop(1, 'rgba(2,3,9,0.42)');
   }
   ctx.fillStyle = vignetteGrad;
   ctx.fillRect(0, 0, W, H);
-  /* 胶片颗粒（overlay 混合的动态噪点） */
+  /* 胶片颗粒（overlay 混合的动态噪点，细腻低存在感） */
   if (!grainPats) {
     grainPats = [];
     for (let g = 0; g < 3; g++) {
@@ -2694,7 +2828,7 @@ function render() {
   }
   grainIdx2 = (grainIdx2 + 1) % 3;
   ctx.globalCompositeOperation = 'overlay';
-  ctx.globalAlpha = 0.14;
+  ctx.globalAlpha = 0.09;
   ctx.fillStyle = grainPats[grainIdx2];
   ctx.fillRect(0, 0, W, H);
   ctx.globalAlpha = 1;
@@ -2800,6 +2934,24 @@ window.__xmas = {
   /* 插件 API：供外部功能文件（如 quick-photos.js / photo-manager.js）调用 */
   api: {
     hangPhoto: function (full, thumb, label, delayMs, quiet) { return hangPhoto(full, thumb, label, delayMs, quiet); },
+    /* 开屏专属回忆：插到第 1 张（hero-photo.js 用） */
+    prependPhoto: function (full, thumb, label) {
+      if (!full || !thumb) return -1;
+      if (ornaments.length >= 40) { ornaments.pop(); toast('照片较多，最早的一张已被替换'); }
+      ornaments.unshift({
+        u: 0, phi: 0, thumb, full, size: 84, t0: time, ph: rand(0, TAU),
+        label: String(label || '遇见你 ❤️').slice(0, 16), born: 0
+      });
+      arrangeOrnaments();
+      return ornaments.length;
+    },
+    /* 打开第 i 张照片的回忆卡片弹窗（textOverride 只影响弹窗文案，不改树上标签） */
+    openPhotoCard: function (i, textOverride) {
+      const o = ornaments[i];
+      if (!o || !started) return false;
+      openPhotoCard(o, textOverride ? String(textOverride).slice(0, 40) : undefined);
+      return true;
+    },
     toast: function (m) { toast(m); },
     celebrate: function () { chime(); bell(880, 1, 0.8, 0.1); sparkleBurst(cx, treeTopY + treeH * 0.5, 45, 34, 150); },
     photoCount: function () { return ornaments.length; },
