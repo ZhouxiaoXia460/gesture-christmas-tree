@@ -2,11 +2,11 @@
    💌 开屏回忆 · Hero Photo（独立功能文件）
    把一张特别的照片（比如女朋友的第一张照片）放在 photos/first.jpg，
    她打开网站的第一眼就能看到：
-     1. 开始界面上方挂着一张会轻轻摇晃的拍立得
+     1. 开始界面上方挂着一张会轻轻摇晃的拍立得（默认不带任何文字）
      2. 点击开始后，这张照片自动成为树上的「第 1 张」回忆
-     3. 圣诞树点亮仪式结束后，自动弹出这份回忆的卡片
-   可选 photos/first.txt 自定义文案（UTF-8）：
-     第一行 = 拍立得上的标题 / 树上标签（默认「遇见你 ❤️」）
+     3. 圣诞树点亮仪式结束后，自动弹出这份回忆的卡片（纯照片，无文字）
+   可选 photos/first.txt 加文字（UTF-8）：
+     第一行 = 拍立得标题 / 树上标签
      第二行 = 弹出卡片时的一句话
    照片不存在时本功能静默关闭，不影响其他功能。
    依赖 app.js 暴露的 window.__xmas.api（prependPhoto / openPhotoCard）
@@ -14,8 +14,8 @@
 (function () {
 'use strict';
 
-var LABEL_DEF = '遇见你 ❤️';
-var MSG_DEF = '致最重要的你 · 我们的第一个冬天';
+var LABEL_DEF = '';   /* 默认不加任何文字（要加字可用 photos/first.txt） */
+var MSG_DEF = '';
 var img = null, label = LABEL_DEF, msg = MSG_DEF;
 var photoHung = false, popupDone = false, capEl = null;
 
@@ -64,6 +64,7 @@ function injectOverlay() {
   wrap.querySelector('img').src = img.src;
   capEl = wrap.querySelector('.hpCap');
   capEl.textContent = label;
+  capEl.style.display = label ? '' : 'none';
 }
 
 /* ---------- 可选文案 photos/first.txt ---------- */
@@ -75,7 +76,10 @@ function loadText() {
       var lines = t.split(/\r?\n/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (lines[0]) label = lines[0].slice(0, 16);
       if (lines[1]) msg = lines[1].slice(0, 40);
-      if (capEl) capEl.textContent = label;
+      if (capEl) {
+        capEl.textContent = label;
+        capEl.style.display = label ? '' : 'none';
+      }
     })
     .catch(function () {});
 }
@@ -110,7 +114,6 @@ function watchGrowth(api) {
       clearInterval(timer);
       setTimeout(function () {
         api.openPhotoCard(0, msg);
-        api.toast('💌 有一份特别的回忆，藏在第 1 张照片里');
       }, 1600);
     }
   }, 400);

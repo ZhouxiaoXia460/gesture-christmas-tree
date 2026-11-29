@@ -1036,7 +1036,10 @@ function openPhotoCard(o, textOverride) {
   const g = cv.getContext('2d');
   g.clearRect(0, 0, 320, 320);
   g.drawImage(o.full, 0, 0);
-  $('#pcText').textContent = '❄ ' + (textOverride || o.label || '来自冬天的回忆') + ' ❄';
+  const txt = textOverride !== undefined ? String(textOverride) : (o.label || '来自冬天的回忆');
+  const pt = $('#pcText');
+  if (txt) { pt.textContent = '❄ ' + txt + ' ❄'; pt.style.display = ''; }
+  else { pt.textContent = ''; pt.style.display = 'none'; }
   card.classList.remove('hidden');
   sparkleSfx();
   sparkleBurst(W / 2, H * 0.42, 45, 30, 160);
@@ -2940,16 +2943,17 @@ window.__xmas = {
       if (ornaments.length >= 40) { ornaments.pop(); toast('照片较多，最早的一张已被替换'); }
       ornaments.unshift({
         u: 0, phi: 0, thumb, full, size: 84, t0: time, ph: rand(0, TAU),
-        label: String(label || '遇见你 ❤️').slice(0, 16), born: 0
+        label: label === undefined || label === null ? '遇见你 ❤️' : String(label).slice(0, 16),
+        born: 0
       });
       arrangeOrnaments();
       return ornaments.length;
     },
-    /* 打开第 i 张照片的回忆卡片弹窗（textOverride 只影响弹窗文案，不改树上标签） */
+    /* 打开第 i 张照片的回忆卡片弹窗（textOverride 只影响弹窗文案，传空字符串 = 不显示文字） */
     openPhotoCard: function (i, textOverride) {
       const o = ornaments[i];
       if (!o || !started) return false;
-      openPhotoCard(o, textOverride ? String(textOverride).slice(0, 40) : undefined);
+      openPhotoCard(o, textOverride === undefined ? undefined : String(textOverride).slice(0, 40));
       return true;
     },
     toast: function (m) { toast(m); },
