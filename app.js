@@ -135,11 +135,19 @@ const drawPool = [], drawOrder = [];
 /* ===== 绿叶离散粒子层参数（近乎隐形的暗底衬托，集中在此微调） ===== */
 const LEAF_N = 480;                                    /* 极少量稀疏绿叶，只留暗底呼吸感 */
 const LEAF_COLORS = ['#1f2a24', '#243529', '#2c4033']; /* 低饱和灰绿/暗橄榄/墨灰绿 */
-const LEAF_A = [0.08, 0.22];                           /* 全局透明度 0.08-0.22：边缘偏上、内部偏下 */
+const LEAF_A = [0.08, 0.2];                            /* 全局透明度 0.08-0.2：边缘偏上、内部偏下 */
 const LEAF_D = [1.0, 2.0];                             /* 粒子直径范围 px（均匀小点，不放大） */
 const LEAF_MIN_GAP = 8;                                /* 粒子间最小世界距离 px（间距拉大） */
 const LEAF_EDGE_BIAS = 0.6;                            /* 边缘略多于内部，整体弱到几乎不可察 */
-const FOLIAGE_N = LEAF_N, LIGHT_N = 420, GARLAND_PTS = 30, DUST_N = 150, STAR_N = 60, BAUBLE_N = 12;
+const FOLIAGE_N = LEAF_N, LIGHT_N = 420, GARLAND_PTS = 30, DUST_N = 150, STAR_N = 60, BAUBLE_N = 6;
+/* ===== 树面精致化参数（灯珠三层光 / 相框细金边 / 顶星双层光晕，集中微调） ===== */
+const BEAD_D = 2.7;          /* 灯珠基准直径 px（透视后约 2~3px，大小统一无随机差） */
+const BEAD_HALO = 3.0;       /* 灯珠柔光晕直径倍率（光晕半径 = 1.5 × 灯珠直径） */
+const BEAD_CORE = '#ffe6a6'; /* 灯芯亮金 */
+const BEAD_MID = '#f5b942';  /* 中层暖金 */
+const PHOTO_RING = 1.1;      /* 圆形相框细暖金边宽 px */
+const STAR_GLOW_IN = 54;     /* 顶星内层亮白光晕直径 */
+const STAR_GLOW_OUT = 112;   /* 顶星外层暖金光晕直径 */
 /* 华丽度（粒子密度）：0 奇妙 / 1 华丽 / 2 奢华 */
 const LUX_F = [0.55, 0.78, 1.0];
 let luxUser = 2, luxAuto = 2, luxShown = -1;
@@ -412,7 +420,8 @@ function buildParticles(rng) {
       : rng() * TAU;
     lightP.push({
       u, phi, q: 0.9 + rng() * 0.1,
-      sz: 1.5 + u * 0.9 + rng() * 0.4, ph: rng() * TAU,
+      sz: 1.5 + u * 0.9, ph: rng() * TAU,
+      fs: 0.55 + rng() * 0.85, /* 每颗灯珠独立的闪烁频率（错位微闪） */
       ignite: 0.30 + 0.42 * u, d: 0.30 + 0.42 * u, popped: false,
       gem: rng() < 0.06,
       fi: k % 3, s1: rng(), s2: rng(),
@@ -451,24 +460,26 @@ function buildParticles(rng) {
       s1: rng(), s2: rng()
     });
   }
-  /* 装饰球 + 红蝴蝶结（低饱和红 / 银白 / 哑金，克制点缀） */
+  /* 装饰球 + 红蝴蝶结（低饱和红 / 银白 / 哑金）：数量减半，树顶下 / 中层 / 底层少量点缀，全程不抢照片 */
   baubles3 = [];
   let guard = 0;
+  const bSlot = [0.24, 0.42, 0.60, 0.76, 0.52, 0.34];
   while (baubles3.length < BAUBLE_N && guard < 700) {
     guard++;
-    const u = 0.15 + rng() * 0.72;
+    const i = baubles3.length;
+    const u = bSlot[i % bSlot.length] + (rng() - 0.5) * 0.08;
     const phi = rng() * TAU;
     let ok = true;
     for (const b of baubles3) {
       if (Math.abs(b.u - u) < 0.06 && Math.abs(((b.phi - phi + Math.PI * 3) % TAU) - Math.PI) < 0.6) { ok = false; break; }
     }
     if (!ok) continue;
-    const c0 = cur.baubRGB[baubles3.length % cur.baubRGB.length].slice();
+    const c0 = cur.baubRGB[i % cur.baubRGB.length].slice();
     baubles3.push({
-      u, phi, size: 7 + rng() * 3.5, idx: baubles3.length,
-      bow: baubles3.length % 2 === 0, /* 约半数为红色蝴蝶结 */
+      u, phi, size: 6.5 + rng() * 3, idx: i,
+      bow: i % 2 === 0, /* 约半数为红色蝴蝶结 */
       c: c0.slice(), c0: c0.slice(), tT: c0.slice(), rainbow: false, mix: 1, delay: 0,
-      ph: rng() * TAU, at: 0.74 + 0.16 * (baubles3.length / BAUBLE_N), popped: false, s1: rng(), s2: rng()
+      ph: rng() * TAU, at: 0.74 + 0.16 * (i / BAUBLE_N), popped: false, s1: rng(), s2: rng()
     });
   }
 }
@@ -980,15 +991,16 @@ function photoTargetLocal(o, k, n) {
   return t || coneLocal(o.u, o.phi, 1.0, 0);
 }
 function arrangeOrnaments() {
-  /* 三层记忆花环：圆金框相片挂树身中下部 */
+  /* 三层记忆花环：圆金框相片挂树身中下部；随高度近大远小（树底略大、向上逐级缩小），
+     位置与角度轻微错开，避免等距网格感 */
   const ringsU = [0.40, 0.57, 0.72];
   const perLayer = Math.max(1, Math.ceil(ornaments.length / 3));
   ornaments.forEach((o, i) => {
     const layer = i % 3;
     const idxIn = Math.floor(i / 3);
     o.u = ringsU[layer] + rand(-0.015, 0.015);
-    o.phi = (idxIn / perLayer) * TAU + layer * 0.35;
-    o.size = 66 - layer * 6;
+    o.phi = (idxIn / perLayer) * TAU + layer * 0.35 + rand(-0.07, 0.07);
+    o.size = 72 - layer * 9 + rand(-2.5, 2.5);
   });
 }
 function gatherPhotos() {
@@ -1209,7 +1221,8 @@ function onPinchUp() {
   const wpt2 = toWorld(cursor.x, cursor.y);
   if (inTree(wpt2) && buildDone) {
     const pos = clampToTree(wpt2[0], wpt2[1]);
-    ornaments.push({ u: pos.u, phi: pos.phi, thumb: c.item.thumb, full: c.item.full, size: 84, t0: time, ph: rand(0, TAU), label: '回忆 · ' + new Date().toLocaleDateString('zh-CN') });
+    /* 手动悬挂的照片同样遵循近大远小的尺寸分层（与 arrangeOrnaments 一致） */
+    ornaments.push({ u: pos.u, phi: pos.phi, thumb: c.item.thumb, full: c.item.full, size: Math.max(48, 75.6 - (pos.u - 0.40) * 56) + rand(-2.5, 2.5), t0: time, ph: rand(0, TAU), label: '回忆 · ' + new Date().toLocaleDateString('zh-CN') });
     if (c.from >= 0) { trayItems.splice(c.from, 1); renderTray(); }
     bell(740 + rand(-40, 120), 1.1, 0.9);
     sparkleBurst(cursor.x, cursor.y, 45, 16, 110);
@@ -1961,14 +1974,15 @@ function drawTree(p) {
   if (p <= 0) return;
   const sway = Math.sin(time * 0.55) * 0.01;
   const par = (cursor.x / W - 0.5) * -10;
+  const treeBreathe = 0.95 + 0.05 * Math.sin(time * 0.5); /* 整树统一缓慢呼吸，亮度波动 ≤10% */
   ctx.save();
   ctx.translate(cx + par, treeBottomY);
   ctx.rotate(sway * 0.7);
   ctx.translate(-cx, -treeBottomY);
 
-  /* 环境光晕 */
+  /* 环境光晕（克制，随整树呼吸） */
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = 0.10 + 0.06 * Math.sin(time * 1.2);
+  ctx.globalAlpha = 0.08 * treeBreathe;
   const hspr = glowSprite(starHueCur, 60);
   ctx.drawImage(hspr, cx - maxR * 1.7, treeTopY + treeH * 0.42 - maxR * 1.7, maxR * 3.4, maxR * 3.4);
   ctx.globalAlpha = 1;
@@ -2164,41 +2178,52 @@ function drawTree(p) {
         ctx.globalCompositeOperation = 'source-over';
         break;
       }
-      case 1: { /* 暖金灯串（呼吸式微闪；光晕不超过粒径两倍） */
+      case 1: { /* 暖金灯珠串：离散灯珠、黑底留隙连成树形；三层亮度（亮金灯芯/暖金中层/极窄柔光晕），随机错位舒缓微闪 */
         const L = e.ref;
-        const puls = 0.82 + 0.18 * Math.sin(time * 1.6 + L.ph);
-        const fbv = L._fb || 0;
-        const s = L.sz * e.pop * puls * (1 + fbv * 0.5) * e.pr * 0.9;
         const fa = fogOf(e.z);
-        ctx.globalAlpha = fa * 0.72;
-        ctx.drawImage(glowSprite(44, 90), e.sx - s / 2, e.sy - s / 2, s, s);
-        if (fbv > 0.45) {
-          ctx.globalAlpha = fa * 0.18 * fbv;
-          const s2 = s * 1.7;
-          ctx.drawImage(glowSprite(44, 90), e.sx - s2 / 2, e.sy - s2 / 2, s2, s2);
+        const fbv = L._fb || 0;
+        /* 每颗灯珠独立频率与相位的轻微明暗闪烁（不同步频闪） */
+        const puls = 0.88 + 0.12 * Math.sin(time * L.fs + L.ph);
+        /* 近大远小：底部略大、树梢略小；顶端锥面汇聚处进一步减淡，防止叠成一团亮斑 */
+        const taper = 1.12 - 0.35 * L.u;
+        const topDim = L.u > 0.6 ? 1 - ((L.u - 0.6) / 0.4) * 0.55 : 1;
+        const d = BEAD_D * taper * e.pr * e.pop * (1 + fbv * 0.18);
+        const A = fa * puls * treeBreathe * topDim;
+        /* 外层一圈极窄柔光晕：半径不超过灯珠直径 1.5 倍；
+           树梢 28% 高度内省去光晕，避免锥面汇聚处的光晕联合体（保持黑底空隙） */
+        if (L.u <= 0.72) {
+          const halo = d * BEAD_HALO;
+          ctx.globalAlpha = A * 0.28;
+          ctx.drawImage(glowSprite(44, 88), e.sx - halo / 2, e.sy - halo / 2, halo, halo);
         }
-        ctx.fillStyle = 'rgba(255,236,180,' + (0.9 * fa).toFixed(2) + ')';
-        ctx.beginPath(); ctx.arc(e.sx, e.sy, 0.9 * e.pr, 0, TAU); ctx.fill();
+        /* 中层暖金 */
+        ctx.fillStyle = BEAD_MID;
+        ctx.globalAlpha = A * 0.5;
+        ctx.beginPath(); ctx.arc(e.sx, e.sy, d * 0.72, 0, TAU); ctx.fill();
+        /* 灯芯亮金 */
+        ctx.fillStyle = BEAD_CORE;
+        ctx.globalAlpha = Math.min(1, A * 1.1);
+        ctx.beginPath(); ctx.arc(e.sx, e.sy, d * 0.42, 0, TAU); ctx.fill();
         break;
       }
       case 2: { /* 暖金微尘 */
         const D = e.ref;
         const tw = 0.4 + 0.6 * Math.abs(Math.sin(time * 1.4 + D.ph));
         const s = D.sz * 2.2 * e.pr;
-        ctx.globalAlpha = fogOf(e.z) * tw * 0.45 * e.pop;
+        ctx.globalAlpha = fogOf(e.z) * tw * 0.4 * e.pop * treeBreathe;
         ctx.drawImage(glowSprite(44, 80), e.sx - s / 2, e.sy - s / 2, s, s);
         break;
       }
       case 3:
         drawBauble3D(e, fogOf(e.z));
         break;
-      case 4:
-        drawOrnament3D(e, fogOf(e.z));
+      case 4: /* 照片是画面主体：雾化削弱，背面照片也保持可读 */
+        drawOrnament3D(e, 0.42 + 0.58 * fogOf(e.z));
         break;
-      case 5: { /* 星群（暖白微光） */
+      case 5: { /* 星群（暖白微光，随整树呼吸） */
         const S = e.ref;
         const s = S.sz * 2.2 * e.pop * e.pr;
-        ctx.globalAlpha = (0.18 + 0.25 * Math.sin(time * 1.8 + S.ph)) * fogOf(e.z);
+        ctx.globalAlpha = (0.16 + 0.2 * Math.sin(time * 1.2 + S.ph)) * fogOf(e.z) * treeBreathe;
         ctx.drawImage(glowSprite(46, 70), e.sx - s / 2, e.sy - s / 2, s, s);
         break;
       }
@@ -2210,7 +2235,7 @@ function drawTree(p) {
   if (treeVis > 0.35 && p >= 1) {
     const flY = treeBottomY - flow * treeH;
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.08;
+    ctx.globalAlpha = 0.08 * treeBreathe;
     ctx.drawImage(glowSprite(44, 65), cx - maxR * 1.2, flY - maxR * 0.5, maxR * 2.4, maxR * 1.0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -2270,7 +2295,8 @@ function drawTree(p) {
   ctx.restore();
 }
 function drawGarlands3D(p, yawBase, fLen, pivotY, pivotUp) {
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const breathe = 0.95 + 0.05 * Math.sin(time * 0.5); /* 与整树同步的缓慢呼吸 */
+  /* 缎带同样离散化：沿轨迹的细小金点串，点间留黑底空隙，杜绝连续线条感 */
   for (let s = 0; s < garlandStrands.length; s++) {
     const pts = garlandStrands[s];
     let prev = null;
@@ -2280,20 +2306,19 @@ function drawGarlands3D(p, yawBase, fLen, pivotY, pivotUp) {
       if (seg <= 0) { prev = null; continue; }
       const P = pPos(g.u, g.phi, 0.97, yawBase, fLen, pivotY, pivotUp, 0);
       if (prev) {
-        const depth = (P[2] + prev[2]) / 2;
-        const a = fogOf(depth);
-        ctx.globalAlpha = 0.85 * a * seg * treeVis;
-        ctx.strokeStyle = rgbCss(garlandCur, 1);
-        ctx.lineWidth = 2.6 * (P[3] + prev[3]) / 2;
-        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(P[0], P[1]); ctx.stroke();
-        if (seg >= 1) {
-          ctx.globalAlpha = 0.5 * a * treeVis;
-          ctx.strokeStyle = 'rgba(255,255,255,0.8)';
-          ctx.lineWidth = 1.1;
-          ctx.setLineDash([3, 26]);
-          ctx.lineDashOffset = -time * 40 + s * 9;
-          ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(P[0], P[1]); ctx.stroke();
-          ctx.setLineDash([]);
+        const fa = fogOf((P[2] + prev[2]) / 2) * breathe * treeVis;
+        const n = 3; /* 段内插值小金点，保持“串”的节奏 */
+        for (let k = 0; k < n; k++) {
+          const t2 = ((k + 0.5) / n) * seg;
+          const x = lerp(prev[0], P[0], t2), y = lerp(prev[1], P[1], t2);
+          const prj = lerp(prev[3], P[3], t2);
+          const r = 1.1 * prj;
+          ctx.fillStyle = 'rgba(227,181,82,0.9)';
+          ctx.globalAlpha = 0.42 * fa;
+          ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+          /* 极窄柔边 */
+          ctx.globalAlpha = 0.12 * fa;
+          ctx.beginPath(); ctx.arc(x, y, r + 1.7, 0, TAU); ctx.fill();
         }
       }
       prev = P;
@@ -2311,10 +2336,12 @@ function drawBauble3D(e, a) {
   ctx.strokeStyle = 'rgba(255,224,180,0.4)';
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, -size - 8); ctx.lineTo(0, -size - 1); ctx.stroke();
-  /* 红色蝴蝶结：两条缎带环 + 中心结 + 垂尾（低饱和哑光红） */
+  /* 红色蝴蝶结：两条缎带环 + 中心结 + 垂尾（颜色压暗、边缘柔化，不做鲜艳平面色块） */
   if (b.bow) {
     const s = size * 0.78;
-    ctx.fillStyle = 'rgba(198,74,70,0.97)';
+    ctx.shadowColor = 'rgba(88,30,28,0.5)';
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = 'rgba(158,56,52,0.93)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.quadraticCurveTo(-s * 1.15, -s * 0.85, -s * 1.25, -s * 0.1);
@@ -2325,16 +2352,17 @@ function drawBauble3D(e, a) {
     ctx.quadraticCurveTo(s * 1.15, -s * 0.85, s * 1.25, -s * 0.1);
     ctx.quadraticCurveTo(s * 0.6, s * 0.15, 0, s * 0.1);
     ctx.closePath(); ctx.fill();
-    ctx.fillStyle = 'rgba(150,50,48,0.95)';
-    ctx.beginPath(); ctx.arc(0, s * 0.02, s * 0.26, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(176,65,62,0.8)';
-    ctx.lineWidth = 1.6;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(108,38,36,0.95)';
+    ctx.beginPath(); ctx.arc(0, s * 0.02, s * 0.24, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(132,46,43,0.5)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(-s * 0.18, s * 0.12); ctx.quadraticCurveTo(-s * 0.5, s * 0.9, -s * 0.3, s * 1.25);
-    ctx.moveTo(s * 0.18, s * 0.12); ctx.quadraticCurveTo(s * 0.5, s * 0.9, s * 0.34, s * 1.2);
+    ctx.moveTo(-s * 0.16, s * 0.12); ctx.quadraticCurveTo(-s * 0.46, s * 0.85, -s * 0.28, s * 1.2);
+    ctx.moveTo(s * 0.16, s * 0.12); ctx.quadraticCurveTo(s * 0.46, s * 0.85, s * 0.3, s * 1.15);
     ctx.stroke();
-    /* 哑光高光 */
-    ctx.fillStyle = 'rgba(255,220,215,0.14)';
+    /* 哑光高光（极弱） */
+    ctx.fillStyle = 'rgba(255,220,215,0.10)';
     ctx.beginPath(); ctx.ellipse(-s * 0.55, -s * 0.4, s * 0.42, s * 0.2, -0.5, 0, TAU); ctx.fill();
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -2367,6 +2395,10 @@ function drawBauble3D(e, a) {
   rl.addColorStop(1, 'rgba(255,212,148,0)');
   ctx.fillStyle = rl;
   ctx.beginPath(); ctx.arc(0, 0, size, 0, TAU); ctx.fill();
+  /* 极弱发光边（哑光球体轮廓的暖金柔边） */
+  ctx.strokeStyle = 'rgba(242,208,150,0.13)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(0, 0, size - 0.5, 0, TAU); ctx.stroke();
   /* 哑光金挂扣 */
   ctx.fillStyle = 'rgba(212,176,118,0.95)';
   rr(ctx, -2.6, -size - 6, 5.2, 6, 1.6); ctx.fill();
@@ -2378,27 +2410,30 @@ function drawOrnament3D(e, a) {
   const popV = e.pop === undefined ? 1 : e.pop;
   const s = o.size * popV * e.pr;
   const age = time - o.t0;
-  const sw = 0.22 * Math.exp(-1.8 * age) * Math.cos(7 * age) + Math.sin(time * 0.9 + o.ph) * 0.02;
+  /* 落定后极缓慢左右微摆（幅度小、周期长）+ 轻微上下浮动 */
+  const sw = 0.20 * Math.exp(-1.6 * age) * Math.cos(6.5 * age) + Math.sin(time * 0.55 + o.ph) * 0.028;
+  const bob = Math.sin(time * 0.5 + o.ph * 1.7) * s * 0.022;
   const attachY = e.sy - s * 0.55;
   ctx.save();
   ctx.translate(e.sx, attachY);
   ctx.rotate(sw);
   ctx.globalAlpha = a;
-  /* 柔和微光晕（克制，仅衬托照片） */
+  /* 外围淡金色柔光晕（极弱：照片像嵌在光里） */
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = a * (0.12 + 0.04 * Math.sin(time * 2 + o.ph));
-  const gspr = glowSprite(45, 80);
-  ctx.drawImage(gspr, -s * 0.65, s * 0.5 + 6 - s * 0.65, s * 1.3, s * 1.3);
+  ctx.globalAlpha = a * (0.10 + 0.03 * Math.sin(time * 1.3 + o.ph));
+  const gspr = glowSprite(45, 75);
+  const gw = s * 1.35;
+  ctx.drawImage(gspr, -gw / 2, s + 6 + bob - gw / 2, gw, gw);
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = a;
-  /* 吊线与挂扣 */
-  ctx.strokeStyle = 'rgba(255,220,150,0.7)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, s * 0.5); ctx.stroke();
-  ctx.fillStyle = '#e8c877';
-  rr(ctx, -4, s * 0.5 - 2, 8, 7, 2); ctx.fill();
-  /* 照片（圆形金边相框：圆裁 + 纸纹 + 内侧柔和压暗 + 哑光金属双环） */
-  const py = s * 0.5 + 6;
+  /* 细金色单线挂绳 + 哑光挂扣 */
+  ctx.strokeStyle = 'rgba(232,196,140,0.62)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, s * 0.5 + bob); ctx.stroke();
+  ctx.fillStyle = 'rgba(224,190,124,0.95)';
+  rr(ctx, -3.5, s * 0.5 + bob - 2, 7, 6, 2); ctx.fill();
+  /* 照片（圆形金边相框：圆裁 + 纸纹 + 内侧柔和压暗） */
+  const py = s * 0.5 + 6 + bob;
   const cr = s / 2;
   ctx.save();
   ctx.beginPath(); ctx.arc(0, py + cr, cr, 0, TAU);
@@ -2415,17 +2450,17 @@ function drawOrnament3D(e, a) {
   ctx.fillStyle = iv;
   ctx.fillRect(-cr, py, s, s);
   ctx.restore();
-  /* 哑光金属外环 + 内侧柔亮细环 */
-  ctx.strokeStyle = rgbCss(mixRGB(garlandCur, [210, 176, 122], 0.5), 0.9);
-  ctx.lineWidth = 2.4;
+  /* 1px 细暖金边框 + 内侧极细亮环（无硬边贴图感，照片嵌在光里） */
+  ctx.strokeStyle = 'rgba(238,208,152,0.88)';
+  ctx.lineWidth = PHOTO_RING;
   ctx.beginPath(); ctx.arc(0, py + cr, cr, 0, TAU); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,238,210,0.3)';
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.arc(0, py + cr, cr - 2.6, 0, TAU); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,214,0.22)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath(); ctx.arc(0, py + cr, cr - 2.4, 0, TAU); ctx.stroke();
   /* 微光小星（柔和闪烁） */
   const tw = 0.5 + 0.5 * Math.sin(time * 3 + o.ph);
-  ctx.fillStyle = 'rgba(255,250,236,' + (0.4 * tw).toFixed(2) + ')';
-  ctx.beginPath(); ctx.arc(-cr * 0.55, py + cr * 0.45, 1.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,250,236,' + (0.3 * tw).toFixed(2) + ')';
+  ctx.beginPath(); ctx.arc(-cr * 0.55, py + cr * 0.45, 1.2, 0, TAU); ctx.fill();
   /* 管理模式 / 定位高亮：金色描边 + 编号徽标（注明是哪一张） */
   const flashing = o.flashHold || (o.flashUntil !== undefined && o.flashUntil > time);
   if (photoMgrOpen || flashing) {
@@ -2483,6 +2518,7 @@ function drawGift(g) {
   ctx.restore();
 }
 let starPath5 = null;
+let reflCv = null, reflCtx = null; /* 落地倒影离屏快照（避免画布自拷贝脏区） */
 function drawStarBillboard(sx, sy, pr, sc, alive) {
   const TA = Math.max(0, treeVis);
   if (TA <= 0.02) return;
@@ -2499,29 +2535,38 @@ function drawStarBillboard(sx, sy, pr, sc, alive) {
   ctx.save();
   ctx.translate(sx, sy);
   ctx.scale(pr * sc, pr * sc);
-  /* 呼吸式柔和径向光晕 */
+  /* 缓慢呼吸明灭（幅度克制 ≤10%，全树最亮元素） */
   ctx.globalCompositeOperation = 'lighter';
-  const br = 0.82 + 0.18 * Math.sin(time * 1.1);
-  const glowS = 96 * br;
-  ctx.globalAlpha = 0.5 * TA * br;
-  ctx.drawImage(glowSprite(starHueCur, 70), -glowS / 2, -glowS / 2, glowS, glowS);
-  /* 极细十字光纹（不旋转、不生硬） */
-  ctx.globalAlpha = (0.16 + 0.08 * Math.sin(time * 1.1)) * TA;
-  ctx.strokeStyle = 'rgba(255,246,220,0.9)';
-  ctx.lineWidth = 0.8;
+  const br = 0.9 + 0.1 * Math.sin(time * 0.8);
+  /* 外层暖金柔光晕（过渡层） */
+  const gOut = STAR_GLOW_OUT * br;
+  ctx.globalAlpha = 0.30 * TA * br;
+  ctx.drawImage(glowSprite(starHueCur, 70), -gOut / 2, -gOut / 2, gOut, gOut);
+  /* 内层亮白光晕 */
+  const gIn = STAR_GLOW_IN * br;
+  ctx.globalAlpha = 0.48 * TA * br;
+  ctx.drawImage(glowSprite(48, 55), -gIn / 2, -gIn / 2, gIn, gIn);
+  /* 极细十字星芒（仅两条，细而不抢） */
+  ctx.globalAlpha = (0.13 + 0.05 * Math.sin(time * 0.8)) * TA;
+  ctx.strokeStyle = 'rgba(255,248,226,0.9)';
+  ctx.lineWidth = 0.6;
   ctx.beginPath();
-  ctx.moveTo(-34, 0); ctx.lineTo(34, 0);
-  ctx.moveTo(0, -34); ctx.lineTo(0, 34);
+  ctx.moveTo(-26, 0); ctx.lineTo(26, 0);
+  ctx.moveTo(0, -26); ctx.lineTo(0, 26);
   ctx.stroke();
-  /* 暖白星体 */
+  /* 高亮暖白星体（核心最亮，轮廓清晰锐利） */
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = TA;
   const sg = ctx.createRadialGradient(0, 0, 1, 0, 0, 18);
   sg.addColorStop(0, '#ffffff');
-  sg.addColorStop(0.5, rgbCss(starCur));
-  sg.addColorStop(1, rgbCss(mixRGB(starCur, [120, 90, 40], 0.45)));
+  sg.addColorStop(0.45, rgbCss(starCur));
+  sg.addColorStop(1, rgbCss(mixRGB(starCur, [110, 82, 36], 0.5)));
   ctx.fillStyle = sg;
   ctx.fill(starPath5);
+  /* 锐利轮廓极细亮边 */
+  ctx.strokeStyle = 'rgba(255,252,240,0.45)';
+  ctx.lineWidth = 0.7;
+  ctx.stroke(starPath5);
   ctx.restore();
   ctx.globalAlpha = 1;
 }
@@ -2542,11 +2587,18 @@ function drawReflectionAndGround(p) {
   if (p > 0.5) {
     const sy = treeTopY - 70, sh = groundY - sy;
     const sx = cx - maxR - 60, sw = maxR * 2 + 120;
+    /* 画布自拷贝会令 GPU 表面出现脏区（黑块/错位重影，还会盖掉照片）：
+       先快照到离屏画布，再从快照镜像回主画布 */
+    if (!reflCv) { reflCv = document.createElement('canvas'); reflCtx = reflCv.getContext('2d'); }
+    const rw = Math.max(1, Math.round(sw * dpr)), rh = Math.max(1, Math.round(sh * dpr));
+    if (reflCv.width !== rw || reflCv.height !== rh) { reflCv.width = rw; reflCv.height = rh; }
+    reflCtx.clearRect(0, 0, rw, rh);
+    reflCtx.drawImage(stage, sx * dpr, sy * dpr, sw * dpr, sh * dpr, 0, 0, rw, rh);
     ctx.save();
     ctx.globalAlpha = 0.09;
     ctx.translate(0, groundY);
     ctx.scale(1, -1);
-    ctx.drawImage(stage, sx * dpr, sy * dpr, sw * dpr, sh * dpr, sx, -sh, sw, sh);
+    ctx.drawImage(reflCv, 0, 0, rw, rh, sx, -sh, sw, sh);
     ctx.restore();
     const fg = ctx.createLinearGradient(0, groundY, 0, groundY + 150);
     fg.addColorStop(0, 'rgba(0,0,0,0)');
