@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>手势魔法圣诞树 · Gesture Christmas Magic</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+<link rel="stylesheet" href="style.css?v=3">
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <!-- 顶部标题 -->
+  <div id="title">
+    <h1>Merry Christmas</h1>
+    <p>手 势 魔 法 圣 诞 树</p>
+  </div>
+
+  <!-- 手势指南 -->
+  <div id="help" class="glass hud">
+    <h3>🖐 手势指南</h3>
+    <div class="row"><span class="g">🤏 捏合</span>抓取 / 悬挂照片 · 轻点照片打开回忆卡</div>
+    <div class="row"><span class="g">👋 快速挥手</span>切换形态：树→花环→爱心→星环→雪花</div>
+    <div class="row"><span class="g">🖐 张开手掌</span>停顿半秒 → 回忆炸开，散作满天星光</div>
+    <div class="row"><span class="g">✊ 握拳</span>星光磁吸归来（未炸开时 = 烟花）</div>
+    <div class="row"><span class="g">✌️ 剪刀手</span>切换配色主题</div>
+    <div class="row"><span class="g">🤏 空白处快甩</span>拨树带惯性 · 树梢弹性回弹</div>
+    <div class="keys"><span class="k">1-6</span>配色 <span class="k">C</span>形态 <span class="k">E</span>炸开 <span class="k">Q</span>归来 <span class="k">R</span>重生长 <span class="k">F</span>烟花 <span class="k">G</span>礼物 <span class="k">M</span>音乐 <span class="k">S</span>截图</div>
+    <div class="keys dim">鼠标：按住 = 捏合 · 轻点照片 = 回忆卡 · ⚡ 一键添加照片直达树上</div>
+  </div>
+
+  <!-- 工具栏 -->
+  <div id="toolbar" class="glass hud">
+    <button id="btnImport" title="导入照片（也可拖拽 / 粘贴图片到窗口）">🖼 照片</button>
+    <button id="btnTheme" title="切换配色主题">🎨 <span id="themeName">经典红金</span></button>
+    <button id="btnForm" title="切换粒子形态：圣诞树 → 花环 → 爱心 → 星环 → 雪花">🪄 形态</button>
+    <button id="btnRebuild" title="重新播放约 5 秒的生长动画">🔁 生长</button>
+    <button id="btnBurst" title="让整棵树炸裂成漫天回忆碎片（手势：张开手掌停半秒）">💥 炸开</button>
+    <button id="btnBack" title="把满天星光磁吸回收成圣诞树（手势：握拳）">🌠 归来</button>
+    <button id="btnGather" title="把托盘里的照片聚合到树上，组成记忆花环">🌌 聚合</button>
+    <button id="btnFirework" title="释放烟花">🎆 烟花</button>
+    <button id="btnGift" title="树下生成礼物">🎁 礼物</button>
+    <button id="btnShot" title="保存当前画面为图片">📸 截图</button>
+    <button id="btnLux" title="切换粒子密度（奇妙 / 华丽 / 奢华）">✨ 奢华</button>
+    <button id="btnSeed" title="随机换一棵新的树形">🔀 换树形</button>
+    <button id="btnMusic" title="背景音乐：温柔钢琴与铃铛">🔊 音乐</button>
+  </div>
+
+  <!-- 主题定制色板 -->
+  <div id="paletteBar" class="glass"></div>
+
+  <!-- 生长仪式分幕字幕 -->
+  <div id="phase"></div>
+
+  <!-- 状态条 -->
+  <div id="statusChip" class="glass hud">
+    <span class="dot" id="stDot"></span><span id="stText">等待开始…</span>
+    <span id="stFps">-- FPS</span>
+  </div>
+
+  <!-- 照片托盘 -->
+  <div id="tray" class="glass hud">
+    <div id="trayEmpty">📷 点右上角「导入照片」<br>再用捏合手势把照片挂上圣诞树</div>
+    <div id="trayItems"></div>
+  </div>
+
+  <!-- 右下角摄像头捕捉窗 -->
+  <div id="camCard">
+    <div class="camHead"><span>视觉捕捉 · HAND CAPTURE</span><span id="camRec">● LIVE</span></div>
+    <div class="camBody">
+      <video id="cam" autoplay playsinline muted></video>
+      <canvas id="camOverlay" width="320" height="240"></canvas>
+      <div id="camDemo">📷 模拟模式<br><small>鼠标按住 = 捏合手势</small></div>
+    </div>
+    <div class="camFoot"><span id="camStatus">等待启动…</span><span id="camPts"></span></div>
+  </div>
+
+  <!-- 底部诗句（手写体发光） -->
+  <div id="poem">
+    <div class="p1">“ 把 回 忆 ，藏 进 一 树 星 光 ”</div>
+    <div class="p2" id="poem2">张开手，回忆炸开 · 握起拳，星光归来</div>
+  </div>
+
+  <!-- 回忆卡片弹窗（点击树上照片弹出） -->
+  <div id="photoCard" class="hidden">
+    <div class="pcCard">
+      <div class="pcHanger"></div>
+      <div class="pcLoop"></div>
+      <div class="pcFrame">
+        <canvas id="pcCanvas" width="320" height="320"></canvas>
+        <span class="pcSnow ps1">❄</span>
+        <span class="pcSnow ps2">❄</span>
+        <span class="pcSnow ps3">❄</span>
+      </div>
+      <div class="pcText" id="pcText">❄ 来自冬天的回忆 ❄</div>
+      <button id="pcClose">✕ 点击任意处收起回忆</button>
+    </div>
+  </div>
+
+  <input type="file" id="fileInput" accept="image/*" multiple hidden>
+  <div id="toasts"></div>
+
+  <!-- 开始遮罩 -->
+  <div id="startOverlay">
+    <div class="card">
+      <div class="crown">✨ 🎄 ✨</div>
+      <h1>手势魔法圣诞树</h1>
+      <p class="sub">数千颗 3D 星光粒子与你的回忆照片，螺旋汇聚成一棵圣诞树 · 5 秒点亮仪式<br>张开手让回忆炸开，握起拳让星光归来，挥手在五种形态间流转</p>
+      <div class="gest">
+        <div>🤏 捏合拇指与食指 —— 抓取 / 悬挂照片，轻点打开回忆卡</div>
+        <div>👋 快速左右挥手 —— 切换花环 / 爱心 / 星环 / 雪花形态</div>
+        <div>🖐 张开手掌停顿半秒 —— 回忆炸开，散作满天星光</div>
+        <div>✊ 握拳 —— 星光磁吸归来 · ✌️ 剪刀手切换配色</div>
+      </div>
+      <button id="startBtn">✨ 开 始 魔 法 之 夜 ✨</button>
+      <p class="tip">将请求摄像头权限 · 手势识别全部在本地浏览器完成，不会上传任何画面</p>
+    </div>
+  </div>
+
+  <script src="app.js?v=3" defer></script>
+  <script src="quick-photos.js?v=3" defer></script>
+  <script src="photo-manager.js?v=3" defer></script>
+</body>
+</html>
